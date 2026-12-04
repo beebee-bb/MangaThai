@@ -8,7 +8,6 @@
 /tmp/jout
 com/mangathai/reader/Ai.java
 com/mangathai/reader/Engine.java
-com/mangathai/reader/Library.java
 com/mangathai/reader/MainActivity.java
 com/mangathai/reader/Offline.java
 com/mangathai/reader/Sync.java

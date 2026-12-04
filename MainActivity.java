@@ -1,16 +1,14 @@
-pluginManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-rootProject.name = "MangaThai"
-include ':app'
+-XDshould-stop.ifError=FLOW
+-XDshould-stop.at=GENERATE
+-Xmaxerrs
+5000
+-cp
+/tmp/stubs
+-d
+/tmp/jout
+com/mangathai/reader/Ai.java
+com/mangathai/reader/Engine.java
+com/mangathai/reader/Library.java
+com/mangathai/reader/MainActivity.java
+com/mangathai/reader/Offline.java
+com/mangathai/reader/Sync.java
