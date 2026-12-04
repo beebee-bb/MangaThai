@@ -67,6 +67,36 @@ public class MainActivity extends Activity implements Engine.Callback {
     private Button btnStar, btnAuto, btnTap, btnHide, btnRead, btnAiMain;
     private View row1View, row2View;
     private boolean readerOpen, barsHidden;
+    private String watchUrl;
+    /** เว็บโหลดค้างนานเกิน 20 วินาที: บอกผู้ใช้ว่าน่าจะเกิดจากอะไร แทนที่จะค้างเงียบ */
+    private final Runnable loadWatch = () -> {
+        if (isFinishing() || web.getProgress() >= 60) return;
+        String u = web.getUrl() != null && web.getUrl().startsWith("http") ? web.getUrl() : watchUrl;
+        new AlertDialog.Builder(this)
+                .setTitle("เว็บนี้โหลดนานผิดปกติ")
+                .setMessage("สาเหตุที่พบบ่อย:\n\n1. ค่ายอินเทอร์เน็ตบล็อกเว็บนี้ (เปิดใน Chrome ได้ แต่ในแอปไม่ได้) "
+                        + "แก้โดยตั้ง DNS ส่วนตัวของมือถือ: การตั้งค่า → ค้นหา \"DNS\" → DNS ส่วนตัว → dns.google "
+                        + "แล้วปิดแอปนี้ก่อนเปิดใหม่\n\n2. เน็ตช้า หรือเว็บล่มชั่วคราว ลองรอต่ออีกนิด")
+                .setPositiveButton("รอต่อ", null)
+                .setNeutralButton("เปิดใน Chrome", (d, w) -> { if (u != null) openExternal(u); })
+                .setNegativeButton("โหลดใหม่", (d, w) -> { if (u != null) load(u); })
+                .show();
+    };
+
+    private void showLoadProblem(String url, String why) {
+        String h = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{font-family:sans-serif;padding:22px;color:#333;background:#f8f9fa;line-height:1.6}"
+                + "a.b{display:inline-block;background:#3b5bdb;color:#fff;text-decoration:none;padding:10px 18px;border-radius:20px;margin:6px 6px 0 0}"
+                + "small{color:#888;word-break:break-all}</style></head><body>"
+                + "<h3>เปิดหน้านี้ไม่ได้</h3><small>" + esc(url) + "<br>" + esc(why) + "</small>"
+                + "<p>ถ้าเว็บนี้เปิดใน Chrome ได้ แต่ในแอปไม่ได้ มักเป็นเพราะค่ายอินเทอร์เน็ตบล็อกเว็บนี้ "
+                + "แก้ได้โดยตั้ง <b>DNS ส่วนตัว</b> ของมือถือเป็น <b>dns.google</b> "
+                + "(การตั้งค่า → ค้นหาคำว่า DNS) แล้วปิดแอปนี้ก่อนเปิดใหม่</p>"
+                + "<a class='b' href=\"mtt://retry?u=" + esc(Uri.encode(url)) + "\">ลองใหม่</a>"
+                + "<a class='b' href=\"mtt://chrome?u=" + esc(Uri.encode(url)) + "\">เปิดใน Chrome</a>"
+                + "</body></html>";
+        web.loadDataWithBaseURL(null, h, "text/html", "UTF-8", null);
+    }
     private SharedPreferences prefs;
     private Engine engine;
     private String injectJs = "";
@@ -458,7 +488,10 @@ public class MainActivity extends Activity implements Engine.Callback {
         s.setAllowFileAccess(true);          // หน้าอ่านออฟไลน์ใช้ภาพที่เก็บในเครื่อง
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        engine.userAgent = s.getUserAgentString();
+        // แสดงตัวเป็น Chrome บนมือถือ (บางเว็บไม่ยอมเปิดให้แอปที่มีคำว่า wv ในชื่อเบราว์เซอร์)
+        String ua = s.getUserAgentString().replace("; wv)", ")").replaceAll("Version/\\d+(\\.\\d+)* ", "");
+        s.setUserAgentString(ua);
+        engine.userAgent = ua;
 
         web.addJavascriptInterface(new Bridge(), "MTTAndroid");
 
@@ -478,6 +511,11 @@ public class MainActivity extends Activity implements Engine.Callback {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 updateUrlBar(url);
+                ui.removeCallbacks(loadWatch);
+                if (url != null && url.startsWith("http")) {
+                    watchUrl = url;
+                    ui.postDelayed(loadWatch, 20000);
+                }
                 if (readerOpen) {          // หน้าเดิมถูกปิดไปพร้อมโหมดอ่าน
                     readerOpen = false;
                     setBars(true);
@@ -487,8 +525,16 @@ public class MainActivity extends Activity implements Engine.Callback {
             @Override
             public void onPageFinished(WebView view, String url) {
                 updateUrlBar(url);
+                if (web.getProgress() >= 100) ui.removeCallbacks(loadWatch);
                 inject();
                 if (url != null && url.startsWith("http")) prefs.edit().putString("last", url).apply();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError err) {
+                if (!req.isForMainFrame()) return;
+                ui.removeCallbacks(loadWatch);
+                showLoadProblem(req.getUrl().toString(), String.valueOf(err.getDescription()));
             }
         });
 
@@ -498,6 +544,7 @@ public class MainActivity extends Activity implements Engine.Callback {
                 progress.setProgress(p);
                 progress.setVisibility(barsHidden ? View.GONE : p >= 100 ? View.INVISIBLE : View.VISIBLE);
                 if (p >= 60) inject();
+                if (p >= 60) ui.removeCallbacks(loadWatch);
             }
         });
     }
@@ -1208,6 +1255,8 @@ public class MainActivity extends Activity implements Engine.Callback {
     private void handleAppLink(Uri u) {
         if ("clearhistory".equals(u.getHost())) { prefs.edit().remove("history").apply(); showHome(); return; }
         if ("home".equals(u.getHost())) { showHome(); return; }
+        if ("retry".equals(u.getHost())) { String r = u.getQueryParameter("u"); if (r != null) load(r); return; }
+        if ("chrome".equals(u.getHost())) { String r = u.getQueryParameter("u"); if (r != null) openExternal(r); return; }
         if ("sync".equals(u.getHost())) { syncNow(true); return; }
         if ("offline".equals(u.getHost())) { openOffline(u.getQueryParameter("id")); return; }
         if ("deloffline".equals(u.getHost())) {
@@ -1384,9 +1433,9 @@ public class MainActivity extends Activity implements Engine.Callback {
     public String cacheTag() {
         String strict = strict() ? "-s" + Integer.toHexString((bannedFor(genre) + replaceFor(genre)).hashCode()) : "";
         if (genre.equals("custom")) strict += "-c" + Integer.toHexString(prefs.getString("customGuide", "").hashCode());
-        if (!aiReady()) return "google" + strict;
+        if (!aiReady()) return "v2-google" + strict;
         String p = primaryProvider();
-        return "ai-" + p + "-" + prefs.getString("model:" + p, "") + "-" + genre + "-"
+        return "v2-ai-" + p + "-" + prefs.getString("model:" + p, "") + "-" + genre + "-"
                 + prefs.getString("aiStyle", "natural") + strict;
     }
 

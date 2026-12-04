@@ -372,11 +372,27 @@ class Engine {
         Text text = Tasks.await(rec.process(InputImage.fromBitmap(input, 0)), 90, TimeUnit.SECONDS);
         if (input != tile) input.recycle();
 
+        // 1) เก็บก้อนข้อความทั้งหมดก่อน แล้วรวมก้อนที่อยู่ในกรอบคำพูดเดียวกัน
+        //    (ตัวอ่านมักแบ่งข้อความในกรอบเดียวเป็นหลายก้อน ทำให้กล่องคำแปลทับกัน)
+        List<float[]> boxes = new ArrayList<>();   // {l, t, r, b, ความสูงบรรทัด} หน่วยภาพที่อ่าน
+        List<String> texts = new ArrayList<>();
         for (Text.TextBlock block : text.getTextBlocks()) {
             Rect r = block.getBoundingBox();
             if (r == null) continue;
             String s = clean(block.getText(), lang);
             if (!looksValid(s, lang)) continue;
+            int lines = Math.max(1, block.getLines().size());
+            boolean vertical = (lang.equals("ja") || lang.equals("zh")) && r.height() > r.width() * 1.5f;
+            float lineH = vertical ? (float) r.width() / lines : (float) r.height() / lines;
+            boxes.add(new float[]{r.left, r.top, r.right, r.bottom, lineH});
+            texts.add(s);
+        }
+        mergeBlocks(boxes, texts, lang);
+
+        for (int i = 0; i < boxes.size(); i++) {
+            float[] bx = boxes.get(i);
+            String s = texts.get(i);
+            Rect r = new Rect(Math.round(bx[0]), Math.round(bx[1]), Math.round(bx[2]), Math.round(bx[3]));
             float y0 = r.top / f + offsetY, y1 = r.bottom / f + offsetY;
             float cy = (y0 + y1) / 2f;
             if (cy < acceptFrom || cy >= acceptTo) continue;
@@ -387,6 +403,7 @@ class Engine {
             o.put("y0", y0);
             o.put("y1", y1);
             sampleColors(tile, r, k, o);
+            growErase(tile, r, k, f, offsetY, o);
             items.add(o);
         }
 
@@ -603,6 +620,100 @@ class Engine {
             o.put("fg", String.format(Locale.US, "#%02x%02x%02x", fr, fg, fbb));
             o.put("u", Math.round(uniform * 100) / 100.0);
         } catch (Exception ignored) { }
+    }
+
+    /** รวมก้อนข้อความที่อยู่ติดกันในกรอบเดียวกัน (บรรทัดต่อกัน ซ้อนกันในแนวนอน) */
+    private static void mergeBlocks(List<float[]> boxes, List<String> texts, String lang) {
+        boolean cjk = lang.equals("ja") || lang.equals("zh");
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            outer:
+            for (int i = 0; i < boxes.size(); i++) {
+                for (int j = i + 1; j < boxes.size(); j++) {
+                    float[] a = boxes.get(i), b = boxes.get(j);
+                    float wa = a[2] - a[0], wb = b[2] - b[0], ha = a[3] - a[1], hb = b[3] - b[1];
+                    float lh = Math.max(a[4], b[4]);
+                    float ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);     // ซ้อนกันแนวนอน
+                    float oy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);     // ซ้อนกันแนวตั้ง
+                    boolean stacked = ox > 0.25f * Math.min(wa, wb) && -oy < 0.9f * lh;      // บรรทัดบน-ล่าง
+                    boolean columns = cjk && oy > 0.25f * Math.min(ha, hb) && -ox < 0.9f * lh   // คอลัมน์ตัวตั้ง
+                            && ha > wa && hb > wb;
+                    if (!stacked && !columns) continue;
+                    String ta = texts.get(i), tb = texts.get(j);
+                    String joined;
+                    if (columns) joined = (a[0] > b[0]) ? ta + tb : tb + ta;     // ญี่ปุ่น/จีนตัวตั้ง อ่านขวาไปซ้าย
+                    else {
+                        String sep = cjk ? "" : " ";
+                        joined = (a[1] <= b[1]) ? ta + sep + tb : tb + sep + ta;
+                    }
+                    boxes.set(i, new float[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]),
+                            Math.max(a[2], b[2]), Math.max(a[3], b[3]), lh});
+                    texts.set(i, joined);
+                    boxes.remove(j);
+                    texts.remove(j);
+                    changed = true;
+                    break outer;
+                }
+            }
+        }
+    }
+
+    /**
+     * ขยายพื้นที่ลบตัวอักษรเดิมออกไปจนเกือบชนขอบช่องคำพูด (กรอบที่ตัวอ่านให้มามักแคบกว่าตัวอักษรจริงนิดหน่อย
+     * ทำให้เห็นเศษตัวอักษรเดิมโผล่ที่ขอบ) ใช้เฉพาะช่องที่พื้นเป็นสีเรียบ
+     */
+    private static void growErase(Bitmap tile, Rect r, float k, float f, int offsetY, JSONObject o) {
+        try {
+            if (!o.has("bg") || o.optDouble("u", 0) < 0.6) return;
+            int[] bg = rgb(o.getString("bg")), fg = rgb(o.getString("fg"));
+            int tw = tile.getWidth(), th = tile.getHeight();
+            int L = Math.round(r.left * k), T = Math.round(r.top * k), R = Math.round(r.right * k), B = Math.round(r.bottom * k);
+            int w = R - L, h = B - T;
+            if (w < 4 || h < 4) return;
+            int mx = Math.round(h * 1.2f + w * 0.3f), my = Math.round(h * 0.8f) + 8;
+            int minX = Math.max(0, L - mx), maxX = Math.min(tw - 1, R + mx);
+            int minY = Math.max(0, T - my), maxY = Math.min(th - 1, B + my);
+            int l = Math.max(minX, L), rr = Math.min(maxX, R), t = Math.max(minY, T), b = Math.min(maxY, B);
+            // ขยายซ้าย-ขวาก่อน (ดูเฉพาะแถวที่มีตัวอักษร) แล้วค่อยบน-ล่าง
+            while (l - 2 >= minX && lineOk(tile, l - 2, t, l - 2, b, bg, fg)) l -= 2;
+            while (rr + 2 <= maxX && lineOk(tile, rr + 2, t, rr + 2, b, bg, fg)) rr += 2;
+            while (t - 2 >= minY && lineOk(tile, l, t - 2, rr, t - 2, bg, fg)) t -= 2;
+            while (b + 2 <= maxY && lineOk(tile, l, b + 2, rr, b + 2, bg, fg)) b += 2;
+            int m = 3;                                       // ถอยจากเส้นขอบช่องเล็กน้อย
+            if (l < L - m) l += m;
+            if (rr > R + m) rr -= m;
+            if (t < T - m) t += m;
+            if (b > B + m) b -= m;
+            o.put("ex0", l / k / f);
+            o.put("ex1", rr / k / f);
+            o.put("ey0", t / k / f + offsetY);
+            o.put("ey1", b / k / f + offsetY);
+        } catch (Exception ignored) { }
+    }
+
+    private static int[] rgb(String hex) {
+        int v = Integer.parseInt(hex.substring(1), 16);
+        return new int[]{(v >> 16) & 255, (v >> 8) & 255, v & 255};
+    }
+
+    /** เส้นนี้อยู่ในช่องคำพูดไหม: เกือบทุกจุดเป็นสีพื้น หรือสีตัวอักษร หรือสีระหว่างสองสีนี้ (ขอบตัวอักษรที่เกลี่ยสี) */
+    private static boolean lineOk(Bitmap tile, int x1, int y1, int x2, int y2, int[] bg, int[] fg) {
+        int steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        int st = Math.max(1, steps / 80);
+        int vx = fg[0] - bg[0], vy = fg[1] - bg[1], vz = fg[2] - bg[2];
+        int vv = Math.max(1, vx * vx + vy * vy + vz * vz);
+        int n = 0, ok = 0, bgN = 0;
+        for (int s = 0; s <= steps; s += st) {
+            int x = x1 + (steps == 0 ? 0 : (x2 - x1) * s / steps), y = y1 + (steps == 0 ? 0 : (y2 - y1) * s / steps);
+            int p = tile.getPixel(x, y);
+            int w0 = ((p >> 16) & 255) - bg[0], w1 = ((p >> 8) & 255) - bg[1], w2 = (p & 255) - bg[2];
+            float pos = Math.max(0f, Math.min(1f, (w0 * vx + w1 * vy + w2 * vz) / (float) vv));
+            float off = Math.abs(w0 - pos * vx) + Math.abs(w1 - pos * vy) + Math.abs(w2 - pos * vz);
+            n++;
+            if (off < 70) { ok++; if (pos < 0.25f) bgN++; }
+        }
+        return n > 0 && ok >= 0.97f * n && bgN >= 0.15f * n;
     }
 
     private static int dist(int p, int r, int g, int b) {

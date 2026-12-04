@@ -29,11 +29,12 @@
   css.textContent =
     '.mtt-layer{position:absolute;pointer-events:none;z-index:2147483000;margin:0;padding:0}' +
     '.mtt-box{position:absolute;pointer-events:auto;box-sizing:border-box;overflow:hidden;' +
-    'display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;' +
+    'display:flex;flex-direction:column;align-items:stretch;justify-content:center;text-align:center;' +
     'padding:2px 4px;line-height:1.18;font-weight:700;letter-spacing:0;' +
     "font-family:'Noto Sans Thai','Sarabun','Leelawadee UI',sans-serif;word-break:break-word;overflow-wrap:anywhere;" +
     '-webkit-tap-highlight-color:transparent}' +
     '.mtt-box.mtt-orig{background:rgba(255,246,190,.97)!important;color:#111!important;box-shadow:0 0 0 1px rgba(0,0,0,.25)!important}' +
+    '.mtt-in{display:block;width:100%;margin:0;padding:0}' +
     '.mtt-who{display:block;font-size:.72em;font-weight:500;color:#7a4b00;margin-bottom:2px}' +
     '.mtt-working{outline:3px dashed #f5a623!important;outline-offset:-3px}' +
     // โหมดอ่าน
@@ -173,19 +174,23 @@
     }
   }
 
+  // ข้อความอยู่ในกล่องชั้นใน เพื่อวัดขนาดได้ถูก (ไม่ให้ข้อความล้นแล้วโดนตัดขอบ)
   function setText(box, it, orig) {
     box.textContent = '';
+    var inner = document.createElement('div');
+    inner.className = 'mtt-in';
     if (orig) {
       if (it.who) {
         var w = document.createElement('span');
         w.className = 'mtt-who';
         w.textContent = it.who;
-        box.appendChild(w);
+        inner.appendChild(w);
       }
-      box.appendChild(document.createTextNode(it.s));
+      inner.appendChild(document.createTextNode(it.s));
     } else {
-      box.appendChild(document.createTextNode(it.t || it.s));
+      inner.appendChild(document.createTextNode(it.t || it.s));
     }
+    box.appendChild(inner);
   }
 
   function build(job, res) {
@@ -253,9 +258,15 @@
     var sx = w / entry.W, sy = h / entry.H;
     entry.items.forEach(function (o) {
       var d = o.d, el = o.el, pad = 5;
-      var bw = (d.x1 - d.x0) * sx + pad * 2;
-      var bh = (d.y1 - d.y0) * sy + pad * 2;
-      var cx = (d.x0 + d.x1) / 2 * sx, cy = (d.y0 + d.y1) / 2 * sy;
+      // ถ้าแอปหาขอบช่องคำพูดได้ ใช้พื้นที่นั้นทั้งหมด (ลบตัวอักษรเดิมได้หมดและมีที่วางภาษาไทยมากขึ้น)
+      var X0 = d.x0, X1 = d.x1, Y0 = d.y0, Y1 = d.y1;
+      if (d.ex0 != null && d.ex1 > d.ex0 && d.ey1 > d.ey0) {
+        X0 = Math.min(X0, d.ex0); X1 = Math.max(X1, d.ex1); Y0 = Math.min(Y0, d.ey0); Y1 = Math.max(Y1, d.ey1);
+        pad = 1;
+      }
+      var bw = (X1 - X0) * sx + pad * 2;
+      var bh = (Y1 - Y0) * sy + pad * 2;
+      var cx = (X0 + X1) / 2 * sx, cy = (Y0 + Y1) / 2 * sy;
       // ช่องคำพูดแนวตั้ง (ญี่ปุ่น/จีน) แคบเกินสำหรับภาษาไทย → ขยายออกด้านข้าง
       bw = Math.max(bw, Math.min(bh * 0.8, w * 0.45), 56);
       bh = Math.max(bh, 22);
@@ -264,19 +275,26 @@
       el.style.top = Math.max(0, Math.min(h - bh, cy - bh / 2)) + 'px';
       el.style.width = bw + 'px';
       el.style.height = bh + 'px';
+      el.__baseH = bh + 'px';
       fit(el);
     });
   }
 
+  // หาขนาดตัวอักษรใหญ่สุดที่ใส่ลงกล่องได้ทั้งหมด ถ้าเล็กสุดแล้วยังไม่พอ ยืดกล่องลงแทนการตัดข้อความทิ้ง
   function fit(el) {
-    var h = el.clientHeight, w = el.clientWidth;
+    var inner = el.firstChild;
+    if (!inner || inner.nodeType !== 1) return;
+    if (el.__baseH) el.style.height = el.__baseH;          // คืนความสูงเดิมก่อนวัดใหม่
+    el.__baseH = el.style.height;
+    var avail = el.clientHeight - 4, w = el.clientWidth - 8;
     var sc = cfg.fontScale || 1;
-    var size = Math.max(9, Math.min(24 * sc, Math.round(h * 0.45 * sc)));
+    var size = Math.max(9, Math.min(24 * sc, Math.round(el.clientHeight * 0.45 * sc)));
     el.style.fontSize = size + 'px';
-    while (size > 7 && (el.scrollHeight > h + 1 || el.scrollWidth > w + 1)) {
+    while (size > 8 && (inner.offsetHeight > avail || inner.scrollWidth > w + 1)) {
       size -= 1;
       el.style.fontSize = size + 'px';
     }
+    if (inner.offsetHeight > avail) el.style.height = (inner.offsetHeight + 6) + 'px';
   }
 
   // ---------- หาภาพ ----------
