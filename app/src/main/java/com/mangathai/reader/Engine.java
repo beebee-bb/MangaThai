@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,6 +54,100 @@ class Engine {
         String cacheTag();
         void saveNotes(String seriesKey, String notes);
         void status(String message);
+        /** กฎเปลี่ยนคำของโหมดบังคับสำนวน หรือ null ถ้าไม่ได้บังคับ (ใช้กับคำแปล Google ด้วย) */
+        String replaceRules();
+        /** นับการใช้งานรายวัน: "img" = แปล 1 ภาพ, "ai:<ค่าย>" = เรียก AI 1 ครั้ง, "google" = ใช้ Google แปล */
+        void count(String what);
+        /** AI เจอชื่อเฉพาะใหม่ (ต้นฉบับ, ไทย) ให้ผู้ใช้กดยืนยันก่อนเพิ่มเข้ารายชื่อคำเฉพาะ */
+        void suggestNames(String seriesKey, List<String[]> names);
+    }
+
+    /** ที่เก็บคำแปลถาวรในเครื่อง (อ่านตอนเดิมซ้ำไม่ต้องแปลใหม่ ไม่เสียโควต้า) */
+    volatile java.io.File diskDir;
+
+    private java.io.File diskFile(String key) {
+        if (diskDir == null) return null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            StringBuilder sb = new StringBuilder();
+            for (byte x : md.digest(key.getBytes(StandardCharsets.UTF_8))) sb.append(String.format(Locale.US, "%02x", x));
+            return new java.io.File(diskDir, sb + ".json");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String diskGet(String key) {
+        java.io.File f = diskFile(key);
+        if (f == null || !f.exists()) return null;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            String s = new String(readAll(in, MAX_BYTES), StandardCharsets.UTF_8);
+            f.setLastModified(System.currentTimeMillis());
+            return s;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void diskPut(String key, String json) {
+        java.io.File f = diskFile(key);
+        if (f == null) return;
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) { }
+    }
+
+    /** ล้างคำแปลเก่าที่ไม่ได้เปิดนานเกิน 90 วัน และเก็บไม่เกิน 5,000 ภาพ */
+    void trimDisk() {
+        java.io.File d = diskDir;
+        if (d == null) return;
+        java.io.File[] fs = d.listFiles();
+        if (fs == null) return;
+        long old = System.currentTimeMillis() - 90L * 24 * 3600_000L;
+        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (int i = 0; i < fs.length; i++) if (i >= 5000 || fs[i].lastModified() < old) fs[i].delete();
+    }
+
+    /** คืนผลที่เคยแปลไว้ (ในหน่วยความจำหรือในเครื่อง) หรือ null */
+    String cached(String lang, String url) {
+        String key = cb.cacheTag() + "|" + lang + "|" + url;
+        String c = results.get(key);
+        if (c == null) {
+            c = diskGet(key);
+            if (c != null) results.put(key, c);
+        }
+        return c;
+    }
+
+    /** ผู้ใช้แก้คำแปลเอง: บันทึกทับในแคช ครั้งหน้าเปิดภาพนี้ได้คำที่แก้แล้ว */
+    void editCached(String lang, String url, int idx, String text) {
+        String key = cb.cacheTag() + "|" + lang + "|" + url;
+        String c = cached(lang, url);
+        if (c == null) return;
+        try {
+            JSONObject j = new JSONObject(c);
+            JSONObject it = j.getJSONArray("items").getJSONObject(idx);
+            it.put("t", text);
+            it.put("edited", true);
+            String out = j.toString();
+            results.put(key, out);
+            diskPut(key, out);
+        } catch (Exception ignored) { }
+    }
+
+    /** แปลภาพแบบรอผล (ใช้ตอนเก็บไว้อ่านออฟไลน์) */
+    String translateNow(byte[] bytes, String lang, String url, String pageUrl) throws Exception {
+        String c = cached(lang, url);
+        if (c != null) return c;
+        String json = process(bytes, lang, pageUrl);
+        String key = cb.cacheTag() + "|" + lang + "|" + url;
+        results.put(key, json);
+        diskPut(key, json);
+        return json;
+    }
+
+    byte[] download(String url, String pageUrl) throws IOException {
+        return fetch(url, pageUrl);
     }
 
     private static final class Batch {
@@ -61,11 +156,37 @@ class Engine {
         float offY, srcH;
     }
 
-    private volatile long aiPausedUntil = 0;
+    // หยุดใช้ AI ตัวไหนชั่วคราว (เช่น โควต้าหมด คีย์ผิด) จนถึงเวลาเท่าไร
+    private final Map<String, Long> pausedUntil = new java.util.concurrent.ConcurrentHashMap<>();
+    // บทพูดล่าสุดของแต่ละเรื่อง ใช้ให้ AI แปลต่อเนื่องข้ามหน้า
+    private final Map<String, java.util.LinkedList<String>> recentLines = new HashMap<>();
+    private String lastAiNotice = "";
+
+    private List<Ai.Endpoint> chain(Ai.Config ai) {
+        List<Ai.Endpoint> usable = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (Ai.Endpoint e : ai.endpoints) {
+            Long until = pausedUntil.get(e.id());
+            if (until == null || until < now) usable.add(e);
+        }
+        return usable;
+    }
+
+    /** เรียกหลังผู้ใช้แก้การตั้งค่า AI ให้ลองทุกตัวใหม่ */
+    void resetPauses() {
+        pausedUntil.clear();
+        lastAiNotice = "";
+    }
+
+    private void noticeOnce(String msg) {
+        if (msg.equals(lastAiNotice)) return;
+        lastAiNotice = msg;
+        cb.status(msg);
+    }
 
     private final Callback cb;
     private final ExecutorService download = Executors.newFixedThreadPool(2);
-    private final ExecutorService ocr = Executors.newSingleThreadExecutor();
+    private final ExecutorService ocr = Executors.newFixedThreadPool(2);   // 2 ภาพพร้อมกัน: ภาพหนึ่งรอ AI อีกภาพอ่านตัวอักษรไปก่อน
     private final ExecutorService net = Executors.newFixedThreadPool(3);
     private final LruCache<String, String> results = new LruCache<>(300);
     private final LruCache<String, String> translations = new LruCache<>(3000);
@@ -91,6 +212,12 @@ class Engine {
         }
         download.execute(() -> {
             try {
+                String disk = diskGet(key);
+                if (disk != null) {
+                    results.put(key, disk);
+                    cb.deliverResult(id, disk);
+                    return;
+                }
                 byte[] bytes = fetch(url, pageUrl);
                 ocr.execute(() -> runJob(id, key, bytes, lang, pageUrl));
             } catch (Exception e) {
@@ -127,7 +254,7 @@ class Engine {
                 return;
             }
             String json = process(bytes, lang, pageUrl);
-            if (key != null) results.put(key, json);
+            if (key != null) { results.put(key, json); diskPut(key, json); }
             cb.deliverResult(id, json);
         } catch (Throwable t) {
             cb.deliverError(id, "แปลภาพนี้ไม่ได้");
@@ -168,7 +295,8 @@ class Engine {
 
         TextRecognizer rec = recognizer(lang);
         List<JSONObject> items = new ArrayList<>();
-        Ai.Config ai = (System.currentTimeMillis() < aiPausedUntil || pageUrl == null) ? null : cb.aiConfig(pageUrl);
+        Ai.Config ai = pageUrl == null ? null : cb.aiConfig(pageUrl);
+        if (ai != null && chain(ai).isEmpty()) ai = null;     // ทุกตัวใช้ไม่ได้ชั่วคราว → ใช้ Google
         List<Batch> batches = new ArrayList<>();
 
         BitmapRegionDecoder dec = null;
@@ -205,7 +333,18 @@ class Engine {
         }
 
         if (ai != null && !batches.isEmpty()) aiTranslate(ai, items, batches, W, lang);
+        boolean needGoogle = false;
+        for (JSONObject o : items) if (!o.has("t")) { needGoogle = true; break; }
         translateAll(items, lang);
+        if (!items.isEmpty()) cb.count("img");
+        if (needGoogle) cb.count("google");
+        String rules = cb.replaceRules();
+        if (rules != null) {
+            for (JSONObject o : items) {
+                String t = o.optString("t", "");
+                if (!t.isEmpty()) o.put("t", Ai.applyReplace(t, rules));
+            }
+        }
         List<JSONObject> kept = new ArrayList<>();
         for (JSONObject o : items) if (!o.optBoolean("drop", false)) kept.add(o);
         items = kept;
@@ -229,6 +368,7 @@ class Engine {
                     Math.round(tile.getHeight() * 1.5f), true);
         }
         float f = (float) input.getWidth() / W;      // พิกเซลในภาพที่อ่าน ต่อ พิกเซลภาพจริง
+        float k = (float) tile.getWidth() / input.getWidth();   // พิกเซลภาพที่อ่าน → พิกเซลของ tile
         Text text = Tasks.await(rec.process(InputImage.fromBitmap(input, 0)), 90, TimeUnit.SECONDS);
         if (input != tile) input.recycle();
 
@@ -246,11 +386,14 @@ class Engine {
             o.put("x1", r.right / f);
             o.put("y0", y0);
             o.put("y1", y1);
+            sampleColors(tile, r, k, o);
             items.add(o);
         }
 
         // เก็บภาพช่วงนี้ไว้ให้ AI ดูประกอบการแปล
-        if (ai != null && items.size() > firstIndex) {
+        // (ถ้าเปิด "ให้ AI ตรวจภาพที่ไม่เจอตัวอักษร" ก็ส่งช่วงที่ตัวอ่านในเครื่องหาไม่เจอไปให้ AI หาเองด้วย)
+        boolean found = items.size() > firstIndex;
+        if (ai != null && (found || (ai.aiOcr && tile.getHeight() >= 300 && tile.getWidth() >= 300))) {
             float scaleDown = Math.min(1f, 1600f / Math.max(tile.getWidth(), tile.getHeight()));
             Bitmap small = scaleDown < 1f
                     ? Bitmap.createScaledBitmap(tile, Math.max(1, Math.round(tile.getWidth() * scaleDown)),
@@ -281,28 +424,189 @@ class Engine {
                     float cy = (float) (((o.getDouble("y0") + o.getDouble("y1")) / 2 - b.offY) / b.srcH);
                     centers.add(new float[]{cx, cy});
                 }
-                Ai.Result r = Ai.translate(ai, b.jpeg, texts, centers, lang, userAgent);
+            } catch (Exception e) {
+                continue;
+            }
+
+            java.util.LinkedList<String> recent;
+            synchronized (recentLines) {
+                recent = recentLines.get(ai.seriesKey);
+                if (recent == null) { recent = new java.util.LinkedList<>(); recentLines.put(ai.seriesKey, recent); }
+                ai.previous = String.join("\n", recent);
+            }
+
+            Ai.Result r = null;
+            Ai.Endpoint used = null;
+            String lastErr = null;
+            List<Ai.Endpoint> ch = chain(ai);
+            for (int n = 0; n < ch.size(); n++) {
+                Ai.Endpoint ep = ch.get(n);
+                try {
+                    r = Ai.translate(ep, ai, b.jpeg, texts, centers, lang, userAgent);
+                    used = ep;
+                    if (n > 0) noticeOnce("ตัวหลักใช้ไม่ได้ (" + lastErr + ") ตอนนี้แปลด้วย " + ep.label());
+                    else lastAiNotice = "";
+                    break;
+                } catch (Ai.QuotaException q) {
+                    lastErr = q.getMessage();
+                    pausedUntil.put(ep.id(), System.currentTimeMillis() + (q.daily ? 60 * 60_000L : 60_000L));
+                } catch (IOException e) {
+                    lastErr = e.getMessage() == null ? "ผิดพลาด" : e.getMessage();
+                    // คีย์ผิด/ไม่มีรุ่นนี้ → พักตัวนี้ไว้ก่อน (แก้การตั้งค่าแล้วจะลองใหม่ทันที)
+                    // ส่วนปัญหาเฉพาะภาพนี้ (เช่น ถูกกรองเนื้อหา) แค่ข้ามไปตัวถัดไป
+                    if (lastErr.startsWith("คีย์") || lastErr.startsWith("ไม่พบโมเดล") || lastErr.contains("ดูภาพไม่ได้")
+                            || lastErr.startsWith("ยังไม่ได้ใส่"))
+                        pausedUntil.put(ep.id(), System.currentTimeMillis() + 10 * 60_000L);
+                }
+            }
+            if (r == null) {
+                noticeOnce("AI ใช้ไม่ได้ตอนนี้ (" + lastErr + ") ใช้ Google แปลแทนไปก่อน");
+                return;
+            }
+
+            // โหมดบังคับสำนวน: บรรทัดไหนยังมีคำต้องห้าม ส่งให้ AI แก้อีกรอบ
+            if (ai.strict) {
+                Map<Integer, String[]> bad = new java.util.LinkedHashMap<>();
+                for (int i = b.from; i < b.to; i++) {
+                    String th = r.lines.get(i - b.from);
+                    if (th == null || Ai.findBanned(th, ai.banned).isEmpty()) continue;
+                    String src = "";
+                    try { src = items.get(i).getString("s"); } catch (Exception ignored) { }
+                    bad.put(i - b.from, new String[]{src, th, r.who.get(i - b.from)});
+                }
+                if (!bad.isEmpty()) {
+                    try {
+                        Map<Integer, String> fixed = Ai.repair(used, ai, bad, userAgent);
+                        for (Map.Entry<Integer, String> en : fixed.entrySet())
+                            if (bad.containsKey(en.getKey()) && en.getValue() != null && !en.getValue().trim().isEmpty())
+                                r.lines.put(en.getKey(), en.getValue());
+                    } catch (IOException ignored) { }   // แก้ไม่ได้ก็ใช้กฎเปลี่ยนคำอัตโนมัติต่อ
+                }
+            }
+
+            try {
                 for (int i = b.from; i < b.to; i++) {
                     String th = r.lines.get(i - b.from);
                     if (th == null) continue;                 // AI ไม่ได้แปลข้อนี้ → ใช้ Google
                     th = th.trim();
                     JSONObject o = items.get(i);
-                    if (th.isEmpty()) o.put("drop", true);    // AI ดูแล้วว่าไม่ใช่ข้อความจริง
-                    else { o.put("t", th); o.put("ai", true); }
+                    if (th.isEmpty()) { o.put("drop", true); continue; }   // ไม่ใช่ข้อความจริง
+                    o.put("t", th);
+                    o.put("ai", true);
+                    String who = r.who.get(i - b.from);
+                    if (who != null) o.put("who", who);
+                    synchronized (recentLines) {
+                        recent.add((who != null ? "(" + who + ") " : "") + o.getString("s") + " => " + th);
+                        while (recent.size() > 16) recent.removeFirst();
+                    }
                 }
-                if (r.notes != null && !r.notes.trim().isEmpty()) {
-                    ai.notes = r.notes.trim();
-                    cb.saveNotes(ai.seriesKey, ai.notes);
+            } catch (Exception ignored) { }
+            cb.count("ai:" + used.provider);
+
+            // ข้อความที่ตัวอ่านในเครื่องพลาดไป แต่ AI มองเห็นในภาพ
+            if (!r.extra.isEmpty()) {
+                Bitmap small = null;
+                try {
+                    byte[] jb = Base64.decode(b.jpeg, Base64.DEFAULT);
+                    small = BitmapFactory.decodeByteArray(jb, 0, jb.length);
+                } catch (Exception ignored) { }
+                for (JSONObject x : r.extra) {
+                    try {
+                        JSONArray box = x.getJSONArray("box");
+                        double y0 = box.getDouble(0), x0 = box.getDouble(1), y1 = box.getDouble(2), x1 = box.getDouble(3);
+                        if (y1 < y0) { double t = y0; y0 = y1; y1 = t; }
+                        if (x1 < x0) { double t = x0; x0 = x1; x1 = t; }
+                        String th = x.optString("th", "").trim();
+                        if (th.isEmpty() || x1 - x0 < 5 || y1 - y0 < 5) continue;
+                        JSONObject o = new JSONObject();
+                        o.put("s", x.optString("src", ""));
+                        o.put("x0", x0 / 1000 * W);
+                        o.put("x1", x1 / 1000 * W);
+                        o.put("y0", b.offY + y0 / 1000 * b.srcH);
+                        o.put("y1", b.offY + y1 / 1000 * b.srcH);
+                        o.put("t", th);
+                        o.put("ai", true);
+                        o.put("extra", true);
+                        if (!x.optString("who", "").isEmpty()) o.put("who", x.optString("who"));
+                        if (small != null) {
+                            float kk = (float) small.getWidth() / W;
+                            Rect rr = new Rect((int) (x0 / 1000 * W), (int) (y0 / 1000 * b.srcH),
+                                    (int) (x1 / 1000 * W), (int) (y1 / 1000 * b.srcH));
+                            sampleColors(small, rr, kk, o);
+                        }
+                        items.add(o);
+                    } catch (Exception ignored) { }
                 }
-            } catch (Ai.QuotaException q) {
-                aiPausedUntil = System.currentTimeMillis() + (q.daily ? 30 * 60_000L : 60_000L);
-                cb.status(q.getMessage() + " ใช้ Google แปลแทนไปก่อน");
-                return;
-            } catch (Exception e) {
-                cb.status("AI: " + e.getMessage() + " ใช้ Google แปลแทน");
-                return;
+                if (small != null) small.recycle();
+            }
+            if (!r.names.isEmpty()) cb.suggestNames(ai.seriesKey, r.names);
+
+            if (r.notes != null && !r.notes.trim().isEmpty()) {
+                ai.notes = r.notes.trim();
+                cb.saveNotes(ai.seriesKey, ai.notes);
             }
         }
+    }
+
+    /**
+     * ดูสีพื้นช่องคำพูดรอบๆ ข้อความ และสีตัวอักษร เพื่อให้กล่องคำแปลกลืนไปกับภาพ
+     * เหมือนลบตัวอักษรเดิมออกแล้วเขียนภาษาไทยลงไปแทน
+     */
+    private static void sampleColors(Bitmap tile, Rect r, float k, JSONObject o) {
+        try {
+            int tw = tile.getWidth(), th = tile.getHeight();
+            int L = Math.round(r.left * k), T = Math.round(r.top * k), R = Math.round(r.right * k), B = Math.round(r.bottom * k);
+            int m = Math.max(3, Math.round(Math.min(R - L, B - T) * 0.12f));
+            int l2 = Math.max(0, L - m), t2 = Math.max(0, T - m), r2 = Math.min(tw - 1, R + m), b2 = Math.min(th - 1, B + m);
+            if (r2 - l2 < 4 || b2 - t2 < 4) return;
+
+            int[] cnt = new int[4096];
+            long[] rs = new long[4096], gs = new long[4096], bs = new long[4096];
+            List<Integer> ring = new ArrayList<>();
+            int stepX = Math.max(1, (r2 - l2) / 60), stepY = Math.max(1, (b2 - t2) / 60);
+            for (int x = l2; x <= r2; x += stepX) { ring.add(tile.getPixel(x, t2)); ring.add(tile.getPixel(x, b2)); }
+            for (int y = t2; y <= b2; y += stepY) { ring.add(tile.getPixel(l2, y)); ring.add(tile.getPixel(r2, y)); }
+            for (int p : ring) {
+                int rr = (p >> 16) & 255, gg = (p >> 8) & 255, bb = p & 255;
+                int q = ((rr >> 4) << 8) | ((gg >> 4) << 4) | (bb >> 4);
+                cnt[q]++; rs[q] += rr; gs[q] += gg; bs[q] += bb;
+            }
+            int best = 0;
+            for (int i = 1; i < 4096; i++) if (cnt[i] > cnt[best]) best = i;
+            if (cnt[best] == 0) return;
+            int br = (int) (rs[best] / cnt[best]), bg = (int) (gs[best] / cnt[best]), bb = (int) (bs[best] / cnt[best]);
+            int near = 0;
+            for (int p : ring) if (dist(p, br, bg, bb) < 48) near++;
+            float uniform = (float) near / ring.size();
+
+            // สีตัวอักษร: จุดในกรอบข้อความที่ต่างจากพื้นมากที่สุดกลุ่มใหญ่สุด
+            int[] c2 = new int[4096];
+            long[] r3 = new long[4096], g3 = new long[4096], b3 = new long[4096];
+            int sx = Math.max(1, (R - L) / 40), sy = Math.max(1, (B - T) / 20);
+            for (int y = Math.max(0, T); y < Math.min(th, B); y += sy)
+                for (int x = Math.max(0, L); x < Math.min(tw, R); x += sx) {
+                    int p = tile.getPixel(x, y);
+                    if (dist(p, br, bg, bb) < 90) continue;
+                    int rr = (p >> 16) & 255, gg = (p >> 8) & 255, b0 = p & 255;
+                    int q = ((rr >> 4) << 8) | ((gg >> 4) << 4) | (b0 >> 4);
+                    c2[q]++; r3[q] += rr; g3[q] += gg; b3[q] += b0;
+                }
+            int fb = 0;
+            for (int i = 1; i < 4096; i++) if (c2[i] > c2[fb]) fb = i;
+            int fr, fg, fbb;
+            if (c2[fb] > 0) { fr = (int) (r3[fb] / c2[fb]); fg = (int) (g3[fb] / c2[fb]); fbb = (int) (b3[fb] / c2[fb]); }
+            else {
+                boolean light = (br * 299 + bg * 587 + bb * 114) / 1000 > 128;
+                fr = fg = fbb = light ? 17 : 245;
+            }
+            o.put("bg", String.format(Locale.US, "#%02x%02x%02x", br, bg, bb));
+            o.put("fg", String.format(Locale.US, "#%02x%02x%02x", fr, fg, fbb));
+            o.put("u", Math.round(uniform * 100) / 100.0);
+        } catch (Exception ignored) { }
+    }
+
+    private static int dist(int p, int r, int g, int b) {
+        return Math.abs(((p >> 16) & 255) - r) + Math.abs(((p >> 8) & 255) - g) + Math.abs((p & 255) - b);
     }
 
     private static String clean(String t, String lang) {

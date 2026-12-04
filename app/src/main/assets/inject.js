@@ -1,12 +1,13 @@
 // สคริปต์นี้ถูกใส่เข้าไปในทุกหน้าเว็บที่เปิดในแอป
-// หน้าที่: หาภาพการ์ตูน ส่งให้แอปอ่าน+แปล แล้ววางกล่องคำแปลทับภาพ
+// หน้าที่: หาภาพการ์ตูน ส่งให้แอปอ่าน+แปล แล้ววางคำแปลทับตัวอักษรเดิม (กลืนกับสีช่องคำพูด)
+// และมี "โหมดอ่าน" ที่ดึงภาพทั้งตอนมาเรียงให้เลื่อนอ่านยาวๆ หรือปัดทีละหน้า
 (function () {
   'use strict';
   if (window.__mtt) { window.__mtt.scan(); return; }
   var A = window.MTTAndroid;
   if (!A) return;
 
-  var cfg = { lang: 'ja', auto: true, tap: false, tag: '' };
+  var cfg = { lang: 'ja', auto: true, tap: false, tag: '', reader: '' };
   try { cfg = JSON.parse(A.getConfig()); } catch (e) {}
 
   var MIN_NATURAL = 250, MIN_SHOWN = 150, MAX_PARALLEL = 2;
@@ -16,35 +17,68 @@
     pending: new Map(),   // id -> job
     queue: [],
     outstanding: 0,
-    seq: 0
+    seq: 0,
+    all: false,           // กำลัง "แปลทั้งตอน"
+    allSet: null
   };
+  var R = { root: null, mode: '', prevHtml: '', prevBody: '', counter: null, prog: null, next: '' };
+  // แปลตอนถัดไปเตรียมไว้ (ผลเก็บในแอป เปิดตอนถัดไปแล้วได้ภาษาไทยทันที)
+  var PF = { url: '', started: false, queue: [], out: 0, total: 0 };
 
   var css = document.createElement('style');
   css.textContent =
     '.mtt-layer{position:absolute;pointer-events:none;z-index:2147483000;margin:0;padding:0}' +
     '.mtt-box{position:absolute;pointer-events:auto;box-sizing:border-box;overflow:hidden;' +
-    'display:flex;align-items:center;justify-content:center;text-align:center;' +
-    'background:rgba(255,255,255,.97);color:#111;border-radius:8px;padding:2px 3px;' +
-    'box-shadow:0 0 0 1px rgba(0,0,0,.2);line-height:1.22;font-weight:600;' +
-    "font-family:'Noto Sans Thai','Sarabun',sans-serif;word-break:break-word;overflow-wrap:anywhere;" +
+    'display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;' +
+    'padding:2px 4px;line-height:1.18;font-weight:700;letter-spacing:0;' +
+    "font-family:'Noto Sans Thai','Sarabun','Leelawadee UI',sans-serif;word-break:break-word;overflow-wrap:anywhere;" +
     '-webkit-tap-highlight-color:transparent}' +
-    '.mtt-box.mtt-orig{background:rgba(255,246,190,.97)}' +
-    '.mtt-working{outline:3px dashed #f5a623!important;outline-offset:-3px}';
+    '.mtt-box.mtt-orig{background:rgba(255,246,190,.97)!important;color:#111!important;box-shadow:0 0 0 1px rgba(0,0,0,.25)!important}' +
+    '.mtt-who{display:block;font-size:.72em;font-weight:500;color:#7a4b00;margin-bottom:2px}' +
+    '.mtt-working{outline:3px dashed #f5a623!important;outline-offset:-3px}' +
+    // โหมดอ่าน
+    '.mtt-reader{position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483200;background:#111;margin:0;padding:0;' +
+    'overscroll-behavior:contain;-webkit-overflow-scrolling:touch}' +
+    '.mtt-reader.mtt-v{overflow-y:auto;overflow-x:hidden}' +
+    '.mtt-reader.mtt-v .mtt-page{position:relative;margin:0 auto;max-width:1000px}' +
+    '.mtt-reader.mtt-v .mtt-rimg{display:block;width:100%;height:auto;min-height:120px;margin:0;border:0}' +
+    '.mtt-reader.mtt-h,.mtt-reader.mtt-hr{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory}' +
+    '.mtt-reader.mtt-hr{direction:rtl}' +
+    '.mtt-reader.mtt-h .mtt-page,.mtt-reader.mtt-hr .mtt-page{position:relative;flex:0 0 100%;height:100%;' +
+    'display:flex;align-items:center;justify-content:center;scroll-snap-align:start;direction:ltr}' +
+    '.mtt-reader.mtt-h .mtt-rimg,.mtt-reader.mtt-hr .mtt-rimg{display:block;max-width:100%;max-height:100%;width:auto;height:auto}' +
+    '.mtt-end{color:#ddd;font:16px sans-serif;text-align:center;padding:40px 16px 80px;box-sizing:border-box}' +
+    '.mtt-reader.mtt-h .mtt-end,.mtt-reader.mtt-hr .mtt-end{flex:0 0 100%;display:flex;flex-direction:column;' +
+    'justify-content:center;scroll-snap-align:start;direction:ltr}' +
+    '.mtt-rbtn{display:inline-block;background:#3b5bdb;color:#fff;border-radius:22px;padding:12px 22px;margin:8px;' +
+    'font:600 16px sans-serif;border:0}' +
+    '.mtt-rbtn.mtt-grey{background:#555}' +
+    '.mtt-fab{position:fixed;z-index:2147483600;background:rgba(0,0,0,.55);color:#fff;border-radius:16px;' +
+    'font:13px sans-serif;padding:6px 10px;pointer-events:auto}' +
+    '.mtt-close{top:8px;right:8px;font-size:16px;padding:6px 12px}' +
+    '.mtt-count{bottom:8px;left:50%;transform:translateX(-50%);pointer-events:none}' +
+    '.mtt-prog{top:8px;left:8px;pointer-events:none;display:none}' +
+    '.mtt-save{top:8px;right:56px;font-size:16px;padding:6px 10px}' +
+    '.mtt-auto{bottom:8px;right:8px;padding:0;display:flex;gap:2px}' +
+    '.mtt-ab{display:inline-block;min-width:40px;text-align:center;font-size:18px;padding:8px 6px}';
   (document.head || document.documentElement).appendChild(css);
 
   function src(img) { return img.currentSrc || img.src || ''; }
+  function inReader(img) { return !!(R.root && R.root.contains(img)); }
   function eligible(img) {
     return img.isConnected && img.complete && src(img) &&
       img.naturalWidth >= MIN_NATURAL && img.naturalHeight >= MIN_NATURAL &&
-      img.offsetWidth >= MIN_SHOWN;
+      (img.offsetWidth >= MIN_SHOWN || inReader(img));
   }
   function inView(img) {
     var r = img.getBoundingClientRect();
-    return r.bottom > -window.innerHeight && r.top < window.innerHeight * 2 && r.width > 0;
+    return r.bottom > -window.innerHeight && r.top < window.innerHeight * 2 &&
+      r.right > -window.innerWidth && r.left < window.innerWidth * 2 && r.width > 0;
   }
 
   // ---------- คิว ----------
   function request(img, force) {
+    if (R.root && !inReader(img)) return;          // เปิดโหมดอ่านอยู่ ไม่ต้องแปลภาพของหน้าเว็บที่อยู่ข้างหลัง
     if (!force && !eligible(img)) return;
     if (!img.complete || !src(img)) return;
     var s = src(img);
@@ -57,12 +91,14 @@
     pump();
   }
 
+  function dist(img) {
+    var r = img.getBoundingClientRect();
+    return Math.abs(r.top) + Math.abs(r.left);
+  }
+
   function pump() {
     while (S.outstanding < MAX_PARALLEL && S.queue.length) {
-      // ภาพที่ใกล้จอที่สุดก่อน
-      S.queue.sort(function (a, b) {
-        return Math.abs(a.getBoundingClientRect().top) - Math.abs(b.getBoundingClientRect().top);
-      });
+      S.queue.sort(function (a, b) { return dist(a) - dist(b); });   // ภาพที่ใกล้จอที่สุดก่อน
       var img = S.queue.shift();
       if (!img.isConnected) { img.__mttKey = null; continue; }
       send(img);
@@ -96,7 +132,8 @@
     S.outstanding = Math.max(0, S.outstanding - 1);
     job.img.classList.remove('mtt-working');
     job.img.__mttKey = null;
-    setTimeout(pump, 0);
+    if (S.allSet && S.allSet.has(job.img)) { S.allSet.delete(job.img); progress(); }
+    setTimeout(function () { pump(); pumpPrefetch(); }, 0);
     return job;
   }
 
@@ -106,6 +143,49 @@
     if (!en) return;
     if (en.layer) en.layer.remove();
     S.entries.delete(img);
+  }
+
+  function hexLum(h) {
+    if (!h || h.length < 7) return 1;
+    var r = parseInt(h.substr(1, 2), 16), g = parseInt(h.substr(3, 2), 16), b = parseInt(h.substr(5, 2), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  }
+
+  // ทำให้กล่องคำแปลดูเหมือนลบตัวอักษรเดิมออก แล้วเขียนไทยลงบนช่องคำพูดเลย
+  function paint(box, it) {
+    var bg = it.bg || '#ffffff', fg = it.fg || '#111111';
+    var lb = hexLum(bg), lf = hexLum(fg);
+    if (Math.abs(lb - lf) < 0.35) fg = lb > 0.5 ? '#111111' : '#f5f5f5';
+    box.style.color = fg;
+    box.style.fontWeight = cfg.fontBold === false ? '500' : '700';
+    if (cfg.outline) box.style.textShadow = '0 0 2px ' + bg + ',0 0 2px ' + bg + ',0 0 3px ' + bg;
+    if ((it.u || 0) >= 0.6) {
+      // พื้นสีเดียว (ช่องคำพูดปกติ): ระบายด้วยสีพื้นเดิม ขอบฟุ้ง ไม่มีกรอบ
+      box.style.background = bg;
+      box.style.borderRadius = '35%';
+      box.style.boxShadow = '0 0 4px 4px ' + bg;
+    } else {
+      // ตัวอักษรอยู่บนภาพ (เสียงประกอบ/บรรยาย): ใช้ป้ายทึบเกือบเต็ม อ่านง่าย
+      box.style.background = bg;
+      box.style.opacity = '0.96';
+      box.style.borderRadius = '8px';
+      box.style.boxShadow = '0 0 0 1px rgba(0,0,0,.18)';
+    }
+  }
+
+  function setText(box, it, orig) {
+    box.textContent = '';
+    if (orig) {
+      if (it.who) {
+        var w = document.createElement('span');
+        w.className = 'mtt-who';
+        w.textContent = it.who;
+        box.appendChild(w);
+      }
+      box.appendChild(document.createTextNode(it.s));
+    } else {
+      box.appendChild(document.createTextNode(it.t || it.s));
+    }
   }
 
   function build(job, res) {
@@ -126,11 +206,28 @@
     res.items.forEach(function (it) {
       var box = document.createElement('div');
       box.className = 'mtt-box';
-      box.textContent = it.t || it.s;
+      paint(box, it);
+      setText(box, it, false);
+      var holdT = null, held = false;
+      var idx = entry.items.length;
+      function startHold() {
+        held = false;
+        clearTimeout(holdT);
+        holdT = setTimeout(function () {
+          held = true;
+          A.editLine(job.src, idx, it.s || '', it.t || '', it.who || '');
+        }, 550);
+      }
+      function stopHold() { clearTimeout(holdT); }
+      box.addEventListener('touchstart', startHold, { passive: true });
+      box.addEventListener('touchmove', stopHold, { passive: true });
+      box.addEventListener('touchend', stopHold, { passive: true });
+      box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
       box.addEventListener('click', function (e) {
         e.preventDefault(); e.stopPropagation();
+        if (held) { held = false; return; }      // เพิ่งกดค้างเพื่อแก้คำแปล ไม่ต้องสลับต้นฉบับ
         var orig = box.classList.toggle('mtt-orig');
-        box.textContent = orig ? it.s : (it.t || it.s);
+        setText(box, it, orig);
         fit(box);
       }, true);
       layer.appendChild(box);
@@ -155,11 +252,11 @@
     L.style.height = h + 'px';
     var sx = w / entry.W, sy = h / entry.H;
     entry.items.forEach(function (o) {
-      var d = o.d, el = o.el, pad = 3;
+      var d = o.d, el = o.el, pad = 5;
       var bw = (d.x1 - d.x0) * sx + pad * 2;
       var bh = (d.y1 - d.y0) * sy + pad * 2;
       var cx = (d.x0 + d.x1) / 2 * sx, cy = (d.y0 + d.y1) / 2 * sy;
-      // ช่องคำพูดแนวตั้ง (ญี่ปุ่น) แคบเกินสำหรับภาษาไทย → ขยายออก
+      // ช่องคำพูดแนวตั้ง (ญี่ปุ่น/จีน) แคบเกินสำหรับภาษาไทย → ขยายออกด้านข้าง
       bw = Math.max(bw, Math.min(bh * 0.8, w * 0.45), 56);
       bh = Math.max(bh, 22);
       bw = Math.min(bw, w); bh = Math.min(bh, h);
@@ -173,7 +270,8 @@
 
   function fit(el) {
     var h = el.clientHeight, w = el.clientWidth;
-    var size = Math.max(9, Math.min(22, Math.round(h * 0.42)));
+    var sc = cfg.fontScale || 1;
+    var size = Math.max(9, Math.min(24 * sc, Math.round(h * 0.45 * sc)));
     el.style.fontSize = size + 'px';
     while (size > 7 && (el.scrollHeight > h + 1 || el.scrollWidth > w + 1)) {
       size -= 1;
@@ -187,7 +285,7 @@
       en.target.__mttIn = en.isIntersecting;
       if (en.isIntersecting && cfg.auto) request(en.target);
     });
-  }, { rootMargin: '600px 0px' });
+  }, { rootMargin: '600px 600px' });
 
   function scan() {
     var imgs = document.getElementsByTagName('img');
@@ -203,7 +301,7 @@
     var img = e.target;
     var en = S.entries.get(img);
     if (en && en.src !== src(img)) removeEntry(img);
-    if (cfg.auto && img.__mttIn) request(img);
+    if ((cfg.auto && img.__mttIn) || (S.all && (!R.root || inReader(img)))) request(img);
   }
 
   var scanTimer = null;
@@ -216,10 +314,10 @@
   // แตะที่ภาพเพื่อแปล (โหมดแตะ)
   document.addEventListener('click', function (e) {
     if (!cfg.tap) return;
-    if (e.target.closest && e.target.closest('.mtt-box')) return;
+    if (e.target.closest && (e.target.closest('.mtt-box') || e.target.closest('.mtt-rbtn') || e.target.closest('.mtt-fab'))) return;
     var els = document.elementsFromPoint(e.clientX, e.clientY);
     for (var i = 0; i < els.length; i++) {
-      if (els[i].tagName === 'IMG' && els[i].naturalWidth >= 100) {
+      if (els[i].tagName === 'IMG' && els[i].naturalWidth >= 100 && (!R.root || inReader(els[i]))) {
         e.preventDefault(); e.stopPropagation();
         request(els[i], true);
         A.setStatus('กำลังแปลภาพที่แตะ…');
@@ -236,24 +334,308 @@
     });
   }, 700);
 
+  // =====================================================================
+  // โหมดอ่าน
+  function lazySrc(img) {
+    var names = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-url', 'data-echo', 'data-cfsrc'];
+    for (var i = 0; i < names.length; i++) {
+      var v = img.getAttribute(names[i]);
+      if (v && !/^data:/.test(v.trim())) return v.trim();
+    }
+    var ss = img.getAttribute('data-srcset') || img.getAttribute('data-lazy-srcset');
+    if (ss) return ss.trim().split(/\s+/)[0];
+    return '';
+  }
+
+  function absUrl(u) {
+    try { return new URL(u, location.href).href; } catch (e) { return u; }
+  }
+
+  function collectPages() {
+    var out = [], seen = {};
+    var vw = document.documentElement.clientWidth || window.innerWidth;
+    var imgs = document.getElementsByTagName('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      if (inReader(img)) continue;
+      var lz = lazySrc(img);
+      var loaded = img.complete && img.naturalWidth >= MIN_NATURAL && img.naturalHeight >= 200;
+      var shown = img.offsetWidth;
+      var u = '';
+      if (loaded && (shown >= vw * 0.45 || img.naturalWidth >= 600) && !/^data:/.test(src(img))) u = src(img);
+      else if (lz && (shown >= vw * 0.4 || shown === 0 && img.closest && img.closest('[class*=chapter],[class*=reader],[id*=chapter],[id*=reader],[class*=content]'))) u = absUrl(lz);
+      if (!u || /\.(svg|gif)(\?|$)/i.test(u)) continue;
+      if (seen[u]) continue;
+      seen[u] = 1;
+      out.push(u);
+    }
+    return out;
+  }
+
+  function findNext() {
+    var rel = document.querySelector('a[rel~="next"][href]');
+    if (rel && /^https?:/.test(rel.href)) return rel.href;
+    var re = /(next|ถัดไป|ต่อไป|ตอนต่อ|下一|下一章|下一话|下一話|다음|次へ|次の話)/i;
+    var bad = /(prev|ก่อน|ย้อน|上一|이전|前の)/i;
+    var here = location.href.split('#')[0];
+    var as = document.querySelectorAll('a[href]');
+    for (var i = 0; i < as.length; i++) {
+      var a = as[i];
+      if (inReader(a)) continue;
+      var t = (a.textContent || '') + ' ' + (a.getAttribute('title') || '') + ' ' +
+        (a.getAttribute('class') || '') + ' ' + (a.id || '') + ' ' + (a.getAttribute('aria-label') || '');
+      if (!re.test(t) || bad.test(t)) continue;
+      var h = a.href.split('#')[0];
+      if (/^https?:/.test(h) && h !== here) return a.href;
+    }
+    return '';
+  }
+
+  function updateCounter() {
+    if (!R.root || !R.counter) return;
+    var pages = R.root.querySelectorAll('.mtt-page'), n = pages.length, cur = 0;
+    for (var i = 0; i < n; i++) {
+      var r = pages[i].getBoundingClientRect();
+      if (R.mode === 'v' ? r.top < window.innerHeight / 2 : Math.abs(r.left) < window.innerWidth / 2) cur = i;
+    }
+    R.counter.textContent = (cur + 1) + ' / ' + n;
+  }
+
+  function progress() {
+    if (!R.prog) return;
+    if (!S.all || !S.allSet) { R.prog.style.display = 'none'; return; }
+    var left = S.allSet.size;
+    R.prog.style.display = left ? '' : 'none';
+    R.prog.textContent = 'กำลังแปลทั้งตอน… เหลือ ' + left + ' ภาพ';
+    if (!left) { S.all = false; A.setStatus('แปลครบทั้งตอนแล้ว'); }
+  }
+
+  function fab(cls, text, onTap) {
+    var b = document.createElement('div');
+    b.className = 'mtt-fab ' + cls;
+    b.textContent = text;
+    if (onTap) b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); onTap(); }, true);
+    return b;
+  }
+
+  function button(text, grey, onTap) {
+    var b = document.createElement('button');
+    b.className = 'mtt-rbtn' + (grey ? ' mtt-grey' : '');
+    b.textContent = text;
+    b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); onTap(); }, true);
+    return b;
+  }
+
+  function pagesFromHtml(html, base) {
+    var out = [], seen = {};
+    var junk = /(logo|avatar|icon|banner|sprite|emoji|favicon|loading|spinner|placeholder|\/ads?\/|button)/i;
+    function add(u) {
+      if (!u) return;
+      u = u.trim();
+      if (!u || /^data:/i.test(u) || /\.(svg|gif)(\?|$)/i.test(u) || junk.test(u)) return;
+      try { u = new URL(u, base).href; } catch (e) { return; }
+      if (!/^https?:/.test(u) || seen[u]) return;
+      seen[u] = 1;
+      out.push(u);
+    }
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var imgs = doc.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var w = parseInt(img.getAttribute('width') || '0', 10), h = parseInt(img.getAttribute('height') || '0', 10);
+      if ((w && w < 200) || (h && h < 150)) continue;
+      add(lazySrc(img) || img.getAttribute('src'));
+    }
+    return out;
+  }
+
+  function maybePrefetch() {
+    if (!cfg.prefetch || PF.started || !R.root || !R.next) return;
+    var r = R.root, frac = R.mode === 'v'
+      ? (r.scrollTop + r.clientHeight) / Math.max(1, r.scrollHeight)
+      : (Math.abs(r.scrollLeft) + r.clientWidth) / Math.max(1, r.scrollWidth);
+    if (frac < 0.5) return;
+    PF.started = true;
+    PF.url = R.next;
+    fetch(R.next, { credentials: 'include' }).then(function (res) { return res.text(); }).then(function (html) {
+      PF.queue = pagesFromHtml(html, PF.url);
+      PF.total = PF.queue.length;
+      if (PF.total) A.setStatus('กำลังแปลตอนถัดไปเตรียมไว้ ' + PF.total + ' ภาพ');
+      pumpPrefetch();
+    }).catch(function () { /* โหลดไม่ได้ก็ไม่เป็นไร */ });
+  }
+
+  // ส่งงานล่วงหน้าทีละภาพ เฉพาะตอนที่ภาพบนจอแปลเสร็จหมดแล้ว (ไม่แย่งคิวภาพที่กำลังอ่าน)
+  function pumpPrefetch() {
+    while (PF.out < 1 && PF.queue.length && S.outstanding === 0 && S.queue.length === 0) {
+      var u = PF.queue.shift();
+      PF.out++;
+      A.translateUrl('p' + (++S.seq), u, PF.url, cfg.lang);
+    }
+  }
+
+  function openReader(mode, quiet) {
+    mode = mode || 'v';
+    var pages = collectPages();
+    if (!pages.length) {
+      if (!quiet) A.setStatus('ไม่เจอภาพการ์ตูนในหน้านี้ (ลองเลื่อนลงให้ภาพโหลดก่อน แล้วกดอีกครั้ง)');
+      return false;
+    }
+    closeReader(true);
+    var root = document.createElement('div');
+    root.className = 'mtt-reader mtt-' + mode;
+    pages.forEach(function (u, i) {
+      var pg = document.createElement('div');
+      pg.className = 'mtt-page';
+      var img = document.createElement('img');
+      img.className = 'mtt-rimg';
+      img.decoding = 'async';
+      img.loading = (i < 4 || S.all) ? 'eager' : 'lazy';
+      img.addEventListener('error', function () {
+        if (S.allSet && S.allSet.delete(img)) progress();
+      });
+      img.src = u;
+      pg.appendChild(img);
+      root.appendChild(pg);
+    });
+
+    var end = document.createElement('div');
+    end.className = 'mtt-end';
+    var next = findNext();
+    R.next = next;
+    var msg = document.createElement('div');
+    msg.textContent = 'จบตอนนี้แล้ว';
+    msg.style.marginBottom = '12px';
+    end.appendChild(msg);
+    if (next) end.appendChild(button('ตอนถัดไป ›', false, function () { A.keepReader(R.mode); location.href = next; }));
+    end.appendChild(button('ปิดโหมดอ่าน', true, function () { closeReader(); }));
+    root.appendChild(end);
+
+    // แตะกลางจอ = ซ่อน/แสดงแถบเมนู, แนวนอนแตะซ้าย/ขวา = เปลี่ยนหน้า
+    root.addEventListener('click', function (e) {
+      if (cfg.tap) return;
+      if (e.target.closest('.mtt-box') || e.target.closest('.mtt-rbtn')) return;
+      var x = e.clientX / window.innerWidth;
+      if (R.mode !== 'v' && (x < 0.3 || x > 0.7)) {
+        // แนวนอน: แตะขวาเลื่อนไปทางขวา แตะซ้ายเลื่อนไปทางซ้าย (โหมดญี่ปุ่นขวาไปซ้าย = แตะซ้ายคือหน้าถัดไป)
+        root.scrollBy({ left: (x > 0.7 ? 1 : -1) * root.clientWidth, behavior: 'smooth' });
+        return;
+      }
+      A.toggleBars();
+    });
+    root.addEventListener('scroll', function () {
+      clearTimeout(R.st);
+      R.st = setTimeout(function () { updateCounter(); maybePrefetch(); }, 120);
+    }, { passive: true });
+
+    // เลื่อนอัตโนมัติ (เฉพาะแนวตั้ง)
+    if (mode === 'v') {
+      var speedBox = document.createElement('div');
+      speedBox.className = 'mtt-fab mtt-auto';
+      var bMinus = document.createElement('span'), bPlay = document.createElement('span'), bPlus = document.createElement('span');
+      bMinus.textContent = '−'; bPlay.textContent = '▶'; bPlus.textContent = '+';
+      [bMinus, bPlay, bPlus].forEach(function (b) { b.className = 'mtt-ab'; speedBox.appendChild(b); });
+      bMinus.style.display = bPlus.style.display = 'none';
+      function setSpeed(n) {
+        R.speed = Math.max(1, Math.min(10, n));
+        A.setAutoSpeed(R.speed);
+        A.setStatus('ความเร็วเลื่อน ' + R.speed + '/10');
+      }
+      function stopAuto() {
+        R.autoOn = false;
+        bPlay.textContent = '▶';
+        bMinus.style.display = bPlus.style.display = 'none';
+      }
+      function tick(t) {
+        if (!R.autoOn || !R.root) return;
+        var dt = R.lastT ? Math.min(64, t - R.lastT) : 16;
+        R.lastT = t;
+        R.acc = (R.acc || 0) + R.speed * 0.05 * dt;     // ความเร็ว 1 ≈ 50 px/วินาที
+        var px = Math.floor(R.acc);
+        if (px) { R.acc -= px; root.scrollTop += px; }
+        if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2) { stopAuto(); return; }
+        requestAnimationFrame(tick);
+      }
+      bPlay.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (R.autoOn) { stopAuto(); return; }
+        R.autoOn = true; R.lastT = 0;
+        bPlay.textContent = '⏸';
+        bMinus.style.display = bPlus.style.display = '';
+        requestAnimationFrame(tick);
+      }, true);
+      bMinus.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); setSpeed(R.speed - 1); }, true);
+      bPlus.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); setSpeed(R.speed + 1); }, true);
+      root.addEventListener('touchstart', function (e) {
+        if (R.autoOn && !e.target.closest('.mtt-auto')) stopAuto();     // แตะจอ = หยุดเลื่อน
+      }, { passive: true });
+      R.speed = cfg.autoSpeed || 3;
+      R.autoOn = false;
+      root.appendChild(speedBox);
+    }
+    root.appendChild(fab('mtt-save', '💾', function () {
+      var list = [];
+      root.querySelectorAll('.mtt-rimg').forEach(function (im) { var u = im.currentSrc || im.src; if (/^https?:/.test(u)) list.push(u); });
+      if (!list.length) { A.setStatus('ภาพในตอนนี้เก็บไว้ไม่ได้'); return; }
+      A.saveOffline(JSON.stringify({ url: location.href, title: document.title || location.hostname, pages: list }));
+    }));
+
+    R.counter = fab('mtt-count', '1 / ' + pages.length);
+    R.prog = fab('mtt-prog', '');
+    root.appendChild(fab('mtt-close', '✕', function () { closeReader(); }));
+    root.appendChild(R.counter);
+    root.appendChild(R.prog);
+
+    R.prevHtml = document.documentElement.style.overflow;
+    R.prevBody = document.body ? document.body.style.overflow : '';
+    document.documentElement.style.overflow = 'hidden';
+    if (document.body) document.body.style.overflow = 'hidden';
+    document.documentElement.appendChild(root);
+    R.root = root;
+    R.mode = mode;
+    S.queue = S.queue.filter(function (img) { if (!inReader(img)) { img.__mttKey = null; return false; } return true; });
+    scan();
+    A.onReader(mode);
+    if (S.all) api.translateAll(true);
+    progress();
+    return true;
+  }
+
+  function closeReader(silent) {
+    if (!R.root) return;
+    R.root.remove();
+    R.root = null;
+    R.counter = R.prog = null;
+    document.documentElement.style.overflow = R.prevHtml || '';
+    if (document.body) document.body.style.overflow = R.prevBody || '';
+    S.queue = [];
+    if (!silent) {
+      S.all = false;
+      A.onReader('');
+    }
+  }
+
   // ---------- คำสั่งจากแอป ----------
   var api = {
     scan: scan,
     onResult: function (id, res) {
+      if (id.charAt(0) === 'p') { PF.out = Math.max(0, PF.out - 1); pumpPrefetch(); return; }
       var job = finish(id);
       if (!job) return;
       if (job.lang !== cfg.lang || job.tag !== cfg.tag || src(job.img) !== job.src) return;
       build(job, res);
     },
     onError: function (id, msg) {
+      if (id.charAt(0) === 'p') { PF.out = Math.max(0, PF.out - 1); pumpPrefetch(); return; }
       var job = finish(id);
-      if (job) A.setStatus(msg);
+      if (job && msg) A.setStatus(msg);
     },
     config: function (c) {
       var langChanged = c.lang !== cfg.lang || c.tag !== cfg.tag;
       cfg = c;
       if (langChanged) api.clear();
-      if (cfg.auto) api.translateVisible(true);
+      if (cfg.auto || S.all) api.translateVisible(true);
+      if (S.all) api.translateAll(true);
     },
     clear: function () {
       S.entries.forEach(function (en, img) { removeEntry(img); });
@@ -267,13 +649,71 @@
     },
     translateVisible: function (quiet) {
       scan();
-      var imgs = document.getElementsByTagName('img'), n = 0;
+      var imgs = R.root ? R.root.getElementsByTagName('img') : document.getElementsByTagName('img'), n = 0;
       for (var i = 0; i < imgs.length; i++) {
         if (eligible(imgs[i]) && inView(imgs[i])) { request(imgs[i], true); n++; }
       }
       if (!quiet && !n) A.setStatus('ไม่เจอภาพการ์ตูนบนจอ (ภาพอาจยังโหลดไม่เสร็จ)');
-    }
+    },
+    // กดทีเดียว แปลทุกภาพในตอนนี้ (เปิดโหมดอ่านให้ด้วย เพื่อให้ภาพที่ยังไม่โหลดถูกโหลดมาแปล)
+    translateAll: function (quiet) {
+      S.all = true;
+      if (!R.root) openReader(R.mode || cfg.reader || 'v', true);
+      scan();
+      var imgs = R.root ? R.root.getElementsByTagName('img') : document.getElementsByTagName('img');
+      S.allSet = new Set();
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        if (R.root) img.loading = 'eager';
+        var en = S.entries.get(img);
+        if (en && en.src === src(img) && en.lang === cfg.lang && en.tag === cfg.tag) continue;   // แปลแล้ว
+        if (!R.root && !(img.naturalWidth >= MIN_NATURAL && img.offsetWidth >= MIN_SHOWN)) continue;
+        S.allSet.add(img);
+        if (img.complete && img.naturalWidth) request(img, !!R.root);
+      }
+      progress();
+      if (!quiet) A.setStatus(S.allSet.size ? 'กำลังแปลทั้งตอน ' + S.allSet.size + ' ภาพ…' : 'ภาพในตอนนี้แปลครบแล้ว');
+    },
+    reader: function (mode) {
+      if (R.root && (!mode || mode === R.mode)) { closeReader(); return false; }
+      return openReader(mode || 'v');
+    },
+    closeReader: function () { closeReader(); },
+    // แอปบันทึกคำแปลที่ผู้ใช้แก้แล้ว: เปลี่ยนในกล่องด้วย
+    setLine: function (srcUrl, idx, text) {
+      S.entries.forEach(function (en) {
+        if (en.src !== srcUrl || !en.items[idx]) return;
+        var o = en.items[idx];
+        o.d.t = text;
+        o.el.classList.remove('mtt-orig');
+        setText(o.el, o.d, false);
+        fit(o.el);
+      });
+    },
+    // ปุ่มเสียง: เลื่อนไปหน้าถัดไป/ก่อนหน้า
+    page: function (dir) {
+      var r = R.root;
+      if (!r) { window.scrollBy({ top: dir * window.innerHeight * 0.85, behavior: 'smooth' }); return; }
+      if (R.mode === 'v') r.scrollBy({ top: dir * r.clientHeight * 0.85, behavior: 'smooth' });
+      else r.scrollBy({ left: (R.mode === 'hr' ? -dir : dir) * r.clientWidth, behavior: 'smooth' });
+    },
+    isReading: function () { return !!R.root; }
   };
   window.__mtt = api;
   if (cfg.auto) setTimeout(function () { api.translateVisible(true); }, 500);
+
+  // มาจากปุ่ม "ตอนถัดไป" ในโหมดอ่าน → เปิดโหมดอ่านต่อให้เอง (รอภาพโหลดสักครู่)
+  if (cfg.reader) {
+    var tries = 0;
+    (function again() {
+      if (R.root) return;
+      tries++;
+      if (collectPages().length >= 2 || tries >= 8) {
+        if (!openReader(cfg.reader, tries < 8)) A.onReader('');
+        else if (cfg.auto) setTimeout(function () { api.translateVisible(true); }, 400);
+        return;
+      }
+      setTimeout(again, 1000);
+    })();
+  }
 })();
