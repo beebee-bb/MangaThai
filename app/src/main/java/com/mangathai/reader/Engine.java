@@ -404,6 +404,7 @@ class Engine {
             o.put("y1", y1);
             sampleColors(tile, r, k, o);
             growErase(tile, r, k, f, offsetY, o);
+            floodBubble(tile, r, k, f, offsetY, o);
             items.add(o);
         }
 
@@ -689,6 +690,84 @@ class Engine {
             o.put("ex1", rr / k / f);
             o.put("ey0", t / k / f + offsetY);
             o.put("ey1", b / k / f + offsetY);
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * สแกนหา "รูปทรงจริง" ของช่องคำพูด: flood fill จากพื้นสีเดียวรอบๆ ตัวอักษร
+     * ไหลออกไปจนชนเส้นขอบช่อง แล้วเอากรอบสี่เหลี่ยมที่หุ้มพื้นที่นั้นพอดีมาเป็นขอบเขตลบ/ลงสี
+     * แม่นกว่าการไล่ขยายทีละเส้น ทำให้คำแปลมีพื้นรองเต็มช่องจริง ไม่หลุดไปอยู่บนภาพ
+     */
+    private static void floodBubble(Bitmap tile, Rect r, float k, float f, int offsetY, JSONObject o) {
+        try {
+            if (!o.has("bg") || o.optDouble("u", 0) < 0.6) return;
+            int[] bg = rgb(o.getString("bg"));
+            int tw = tile.getWidth(), th = tile.getHeight();
+            int L = Math.round(r.left * k), T = Math.round(r.top * k), R = Math.round(r.right * k), B = Math.round(r.bottom * k);
+            int w = R - L, h = B - T;
+            if (w < 6 || h < 6) return;
+            int mx = Math.round(w * 1.1f + h * 0.7f), my = Math.round(h * 1.5f + w * 0.2f);
+            int minX = Math.max(0, L - mx), maxX = Math.min(tw - 1, R + mx);
+            int minY = Math.max(0, T - my), maxY = Math.min(th - 1, B + my);
+            int ww = maxX - minX + 1, hh = maxY - minY + 1;
+            if (ww < 8 || hh < 8) return;
+            int step = Math.max(1, (int) Math.sqrt((double) ww * hh / 24000.0));   // จำกัดจุดสแกน ~24k
+            int gw = (ww + step - 1) / step, gh = (hh + step - 1) / step;
+            int tol = 60;                                             // ระยะสีที่ถือว่ายังเป็น "พื้นช่อง"
+            boolean[] seen = new boolean[gw * gh];
+            int[] qx = new int[gw * gh], qy = new int[gw * gh];
+            int head = 0, tail = 0;
+            // เมล็ด: จุดภายในกรอบตัวอักษรที่เป็นสีพื้น (เลี่ยงตรงตัวอักษร)
+            for (int gy = 0; gy < gh; gy++) {
+                int py = minY + gy * step;
+                if (py < T || py > B || py >= th) continue;
+                for (int gx = 0; gx < gw; gx++) {
+                    int px = minX + gx * step;
+                    if (px < L || px > R || px >= tw) continue;
+                    if (dist(tile.getPixel(px, py), bg[0], bg[1], bg[2]) < 50) {
+                        int id = gy * gw + gx;
+                        if (!seen[id]) { seen[id] = true; qx[tail] = gx; qy[tail] = gy; tail++; }
+                    }
+                }
+            }
+            if (tail == 0) return;                                    // หาเมล็ดพื้นไม่เจอ
+            int fx0 = gw, fx1 = -1, fy0 = gh, fy1 = -1;
+            while (head < tail) {
+                int cx = qx[head], cy = qy[head]; head++;
+                if (cx < fx0) fx0 = cx;
+                if (cx > fx1) fx1 = cx;
+                if (cy < fy0) fy0 = cy;
+                if (cy > fy1) fy1 = cy;
+                for (int dir = 0; dir < 4; dir++) {
+                    int nx = cx + (dir == 0 ? 1 : dir == 1 ? -1 : 0);
+                    int ny = cy + (dir == 2 ? 1 : dir == 3 ? -1 : 0);
+                    if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+                    int id = ny * gw + nx;
+                    if (seen[id]) continue;
+                    seen[id] = true;
+                    int px = minX + nx * step, py = minY + ny * step;
+                    if (px >= tw || py >= th) continue;
+                    if (dist(tile.getPixel(px, py), bg[0], bg[1], bg[2]) < tol) {
+                        qx[tail] = nx; qy[tail] = ny; tail++;
+                    }
+                }
+            }
+            if (fx1 < 0) return;
+            // รั่ว: พื้นที่ไหลชนขอบหน้าต่างค้นหา = เส้นขอบช่องมีรู หรือพื้นช่องสีเดียวกับภาพ → ไม่เชื่อถือ
+            boolean leak = (fx0 == 0 && minX > 0) || (fy0 == 0 && minY > 0)
+                    || (fx1 == gw - 1 && maxX < tw - 1) || (fy1 == gh - 1 && maxY < th - 1);
+            int rx0 = minX + fx0 * step, rx1 = minX + fx1 * step, ry0 = minY + fy0 * step, ry1 = minY + fy1 * step;
+            // ต้องครอบกรอบตัวอักษรเดิมไว้เกือบหมด ไม่งั้นถือว่าสแกนพลาด
+            boolean covers = rx0 <= L + 2 * step && rx1 >= R - 2 * step && ry0 <= T + 2 * step && ry1 >= B - 2 * step;
+            if (leak || !covers) return;                             // ใช้ค่าจาก growErase เดิมแทน
+            int m = 2;
+            rx0 = Math.min(rx0 + m, L); rx1 = Math.max(rx1 - m, R);
+            ry0 = Math.min(ry0 + m, T); ry1 = Math.max(ry1 - m, B);
+            o.put("ex0", rx0 / k / f);
+            o.put("ex1", rx1 / k / f);
+            o.put("ey0", ry0 / k / f + offsetY);
+            o.put("ey1", ry1 / k / f + offsetY);
+            o.put("fb", 1);                                          // ตรวจเจอรูปทรงช่องจริง
         } catch (Exception ignored) { }
     }
 

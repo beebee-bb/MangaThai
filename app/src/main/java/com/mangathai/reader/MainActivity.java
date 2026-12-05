@@ -63,7 +63,11 @@ public class MainActivity extends Activity implements Engine.Callback {
 
     private static final String[] LANG_CODES = {"ja", "ko", "zh", "en"};
     private static final String[] LANG_NAMES = {"ญี่ปุ่น", "เกาหลี", "จีน", "อังกฤษ"};
-    private static final int BLUE = 0xFF3B5BDB;
+    private static final int BLUE = 0xFFB3233B;        // ธีมโกธิค: แดงเลือด (ปุ่มที่เปิดอยู่)
+    private static final int PILL_OFF = 0xFF3A2430;     // ปุ่มที่ปิด
+    private static final int BAR_BG = 0xFF160D12;       // พื้นแถบบน
+    private static final int FIELD_BG = 0xFF241018;     // ช่องพิมพ์ URL
+    private static final int EDGE = 0xFF7A2233;         // เส้นขอบแดงเข้ม
 
     private WebView web;
     private EditText urlBar;
@@ -384,6 +388,7 @@ public class MainActivity extends Activity implements Engine.Callback {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(18));
+        g.setStroke(dp(1), EDGE);
         return g;
     }
 
@@ -408,14 +413,14 @@ public class MainActivity extends Activity implements Engine.Callback {
     }
 
     private void setOn(Button b, boolean on) {
-        b.setBackground(pill(on ? BLUE : 0xFF868E96));
+        b.setBackground(pill(on ? BLUE : PILL_OFF));
     }
 
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(BAR_BG);
 
         // ---- แถวที่ 1: ปุ่มหน้าแรก + ช่องที่อยู่ + ปุ่มบันทึก ----
         LinearLayout row1 = new LinearLayout(this);
@@ -436,9 +441,12 @@ public class MainActivity extends Activity implements Engine.Callback {
         urlBar.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlBar.setSelectAllOnFocus(true);
         GradientDrawable field = new GradientDrawable();
-        field.setColor(0xFFF1F3F5);
+        field.setColor(FIELD_BG);
         field.setCornerRadius(dp(18));
+        field.setStroke(dp(1), EDGE);
         urlBar.setBackground(field);
+        urlBar.setTextColor(0xFFF3E9EC);
+        urlBar.setHintTextColor(0xFF9A7C86);
         urlBar.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         ulp.setMargins(dp(3), 0, dp(3), 0);
@@ -738,6 +746,7 @@ public class MainActivity extends Activity implements Engine.Callback {
             o.put("fontScale", fontScale());
             o.put("fontBold", prefs.getBoolean("fontBold", true));
             o.put("outline", prefs.getBoolean("outline", false));
+            o.put("font", prefs.getString("font", "default"));
             o.put("autoSpeed", prefs.getInt("autoSpeed", 3));
             return o.toString();
         } catch (Exception e) {
@@ -776,6 +785,8 @@ public class MainActivity extends Activity implements Engine.Callback {
     }
 
     private static final String[] FONT_NAMES = {"เล็ก", "ปกติ", "ใหญ่", "ใหญ่มาก"};
+    private static final String[] FONT_FAM_NAMES = {"มาตรฐาน", "การ์ตูน (Itim)", "ลายมือ (Mali)", "อ่านง่าย (Sarabun)", "โมเดิร์นหนา (Kanit)", "นุ่ม (Mitr)", "ลายมือจีน (Charmonman)"};
+    private static final String[] FONT_FAM_CODES = {"default", "itim", "mali", "sarabun", "kanit", "mitr", "charm"};
     private static final double[] FONT_SCALES = {0.85, 1.0, 1.2, 1.4};
 
     private double fontScale() {
@@ -1311,6 +1322,17 @@ public class MainActivity extends Activity implements Engine.Callback {
         fontSpin.setAdapter(fad);
         fontSpin.setSelection(Math.max(0, Math.min(FONT_NAMES.length - 1, prefs.getInt("fontSize", 1))));
         box.addView(fontSpin);
+        box.addView(label("แบบอักษร"));
+        Spinner fontFam = new Spinner(this);
+        ArrayAdapter<String> ffad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, FONT_FAM_NAMES);
+        ffad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        fontFam.setAdapter(ffad);
+        String curFam = prefs.getString("font", "default");
+        int famSel = 0;
+        for (int i = 0; i < FONT_FAM_CODES.length; i++) if (FONT_FAM_CODES[i].equals(curFam)) famSel = i;
+        fontFam.setSelection(famSel);
+        box.addView(fontFam);
+        box.addView(hint("ฟอนต์สวยๆ โหลดจากอินเทอร์เน็ตตอนเปิดแอป ถ้าออฟไลน์จะใช้ฟอนต์ในเครื่องแทน"));
         CheckBox bold = new CheckBox(this);
         bold.setText("ตัวหนา");
         bold.setChecked(prefs.getBoolean("fontBold", true));
@@ -1486,6 +1508,7 @@ public class MainActivity extends Activity implements Engine.Callback {
                     e.putBoolean("prefetch", prefetch.isChecked());
                     e.putBoolean("aiOcr", aiOcr.isChecked());
                     e.putInt("fontSize", fontSpin.getSelectedItemPosition());
+                    e.putString("font", FONT_FAM_CODES[Math.max(0, Math.min(FONT_FAM_CODES.length - 1, fontFam.getSelectedItemPosition()))]);
                     e.putBoolean("fontBold", bold.isChecked());
                     e.putBoolean("outline", outline.isChecked());
                     e.putInt("ttsRate", rateVals[rateSpin.getSelectedItemPosition()]);
@@ -1799,6 +1822,14 @@ public class MainActivity extends Activity implements Engine.Callback {
          .append(".st{display:inline-block;font-size:11px;color:#fff;background:rgba(224,46,78,.55);border-radius:8px;padding:1px 7px;margin-left:6px;vertical-align:middle}")
          .append(".pct{color:#ff6b84;font-weight:600}")
          .append(".tip{padding:12px 16px;margin-top:16px}.tip li{margin:6px 0;color:#cdb4bc}.tip b{color:#ff9fb0}")
+         .append(".tsec{padding:10px 14px 12px}")
+         .append(".tbl{width:100%;border-collapse:collapse;font-size:13px}")
+         .append(".tbl th{text-align:left;color:#ff6b84;font-weight:700;padding:7px 6px;border-bottom:1px solid rgba(224,46,78,.32)}")
+         .append(".tbl td{padding:9px 6px;border-bottom:1px solid rgba(224,46,78,.14);color:#e8d3da;vertical-align:top}")
+         .append(".tbl tr:last-child td{border-bottom:0}")
+         .append(".tbl a{color:#ff9fb0}")
+         .append(".badge{display:inline-block;background:#e0213a;color:#fff;font-size:10px;padding:1px 6px;border-radius:7px;margin-left:4px;vertical-align:middle}")
+         .append(".note{color:#caa7b2;font-size:12px;margin-bottom:8px;line-height:1.4}")
          .append(".foot{text-align:center;color:#8d7580;font-size:13px;margin-top:18px}")
          .append("#mwrap{position:fixed;" + mSide + ":6px;bottom:6px;width:" + mW + "px;z-index:60;animation:br 3.2s ease-in-out infinite}")
          .append("@keyframes br{50%{transform:translateY(-5px)}}")
@@ -1902,6 +1933,30 @@ public class MainActivity extends Activity implements Engine.Callback {
             }
         }
 
+        // 🔑 สมัครคีย์ AI ได้ที่ไหน
+        h.append("<h3>🔑 สมัครคีย์ AI ได้ที่ไหน</h3>")
+         .append("<div class='card tsec'><table class='tbl'>")
+         .append("<tr><th>ค่าย</th><th>สมัครคีย์</th><th>หมายเหตุ</th></tr>")
+         .append("<tr><td>Claude<span class='badge'>แนะนำ</span></td><td><a href='https://console.anthropic.com/settings/keys'>console.anthropic.com</a></td><td>สำนวนสวยที่สุด</td></tr>")
+         .append("<tr><td>Gemini</td><td><a href='https://aistudio.google.com/apikey'>aistudio.google.com</a></td><td>มีโควตาฟรี ไม่ต้องใช้บัตร</td></tr>")
+         .append("<tr><td>GPT</td><td><a href='https://platform.openai.com/api-keys'>platform.openai.com</a></td><td>จ่ายตามที่ใช้</td></tr>")
+         .append("<tr><td>OpenRouter</td><td><a href='https://openrouter.ai/keys'>openrouter.ai</a></td><td>คีย์เดียวหลายค่าย บางรุ่นฟรี</td></tr>")
+         .append("</table></div>");
+
+        // 💰 ค่าใช้จ่ายโดยประมาณ (คำนวณจากโทเคน)
+        h.append("<h3>💰 ค่าใช้จ่ายโดยประมาณ (ต่อ 1 ตอน)</h3>")
+         .append("<div class='card tsec'>")
+         .append("<div class='note'>คิดจาก ~30 ภาพ/ตอน · ภาพละ ~2,000 โทเคนเข้า + 500 ออก รวม ~75,000 โทเคน/ตอน<br>(ตอนที่ยาวมาก/เว็บตูนแนวตั้งจะใช้มากกว่านี้ · ราคาจริงเช็กที่หน้าค่าย)</div>")
+         .append("<table class='tbl'>")
+         .append("<tr><th>รุ่น</th><th>ต่อตอน</th><th>$5 อ่านได้</th></tr>")
+         .append("<tr><td>Claude Sonnet<span class='badge'>แนะนำ</span></td><td>~$0.40 (฿14)</td><td>~12 ตอน</td></tr>")
+         .append("<tr><td>Claude Haiku</td><td>~$0.11 (฿4)</td><td>~45 ตอน</td></tr>")
+         .append("<tr><td>Gemini Flash</td><td>~$0.06 (฿2)</td><td>~80 ตอน</td></tr>")
+         .append("<tr><td>Gemini Flash-Lite</td><td>~$0.02 (฿0.7)</td><td>~250 ตอน</td></tr>")
+         .append("<tr><td>Gemini โควตาฟรี</td><td>ฟรี</td><td>จำกัดครั้ง/นาที/วัน</td></tr>")
+         .append("<tr><td>ออฟไลน์ (Ollama)</td><td>ฟรี</td><td>ต้องมีการ์ดจอแรง</td></tr>")
+         .append("</table></div>");
+
         h.append("<div class='card tip'><b>วิธีใช้</b><ul>")
          .append("<li>พิมพ์ชื่อเว็บการ์ตูนด้านบน เข้าตอนที่อ่าน แล้วกด <b>⚡ แปลทั้งตอน</b> หรือ <b>📖 โหมดอ่าน</b></li>")
          .append("<li>ในโหมดอ่านมี ▶ เลื่อนอัตโนมัติ · 🔊 อ่านออกเสียง · 💾 เก็บไว้อ่านออฟไลน์</li>")
@@ -1926,7 +1981,14 @@ public class MainActivity extends Activity implements Engine.Callback {
              .append("wake('welcome','\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e48\u0e30! \u0e21\u0e35\u0e2d\u0e30\u0e44\u0e23\u0e43\u0e2b\u0e49\u0e0a\u0e48\u0e27\u0e22\u0e44\u0e2b\u0e21\u0e04\u0e30 \u2665');")
              .append("var tuckT=setTimeout(tuck,5000),sleepT;")
              .append("function rs(){clearTimeout(sleepT);sleepT=setTimeout(function(){show(pk(M.sleep));tuck()},60000)}rs();")
-             .append("img.addEventListener('click',function(){clearTimeout(tuckT);var tk=img.classList.contains('tuck');wake('idle',tk?null:pk(msg));if(tk)wake('idle','\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e48\u0e30 \u2665');")
+             // \u0e25\u0e32\u0e01\u0e02\u0e22\u0e31\u0e1a\u0e19\u0e49\u0e2d\u0e07\u0e44\u0e1b\u0e44\u0e27\u0e49\u0e15\u0e23\u0e07\u0e44\u0e2b\u0e19\u0e01\u0e47\u0e44\u0e14\u0e49 (\u0e08\u0e33\u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07\u0e44\u0e27\u0e49)
+             .append("var DR=false,sx,sy,ox,oy,mv=false;")
+             .append("try{var sp=localStorage.getItem('mttMasPos');if(sp){var a=sp.split('|');wrap.style.left=a[0];wrap.style.top=a[1];wrap.style.right='auto';wrap.style.bottom='auto';wrap.style.animation='none'}}catch(e){}")
+             .append("function gp(e){var t=e.touches?e.touches[0]:e;return[t.clientX,t.clientY]}")
+             .append("img.addEventListener('pointerdown',function(e){DR=true;mv=false;var p=gp(e);sx=p[0];sy=p[1];var r=wrap.getBoundingClientRect();ox=r.left;oy=r.top});")
+             .append("document.addEventListener('pointermove',function(e){if(!DR)return;var p=gp(e),dx=p[0]-sx,dy=p[1]-sy;if(!mv&&Math.abs(dx)+Math.abs(dy)<7)return;mv=true;wrap.style.animation='none';var nx=Math.max(0,Math.min(innerWidth-wrap.offsetWidth,ox+dx)),ny=Math.max(0,Math.min(innerHeight-wrap.offsetHeight,oy+dy));wrap.style.left=nx+'px';wrap.style.top=ny+'px';wrap.style.right='auto';wrap.style.bottom='auto'});")
+             .append("document.addEventListener('pointerup',function(){if(DR&&mv){try{localStorage.setItem('mttMasPos',wrap.style.left+'|'+wrap.style.top)}catch(e){}}DR=false});")
+             .append("img.addEventListener('click',function(){if(mv){mv=false;return;}clearTimeout(tuckT);var tk=img.classList.contains('tuck');wake('idle',tk?null:pk(msg));if(tk)wake('idle','\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e48\u0e30 \u2665');")
              .append("img.classList.remove('bo');void img.offsetWidth;img.classList.add('bo');")
              .append("var p=document.createElement('span');p.className='heart';p.textContent='\u2665';wrap.appendChild(p);setTimeout(function(){p.remove()},800);")
              .append("rs();tuckT=setTimeout(tuck,4000)});")

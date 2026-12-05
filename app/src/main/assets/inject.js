@@ -75,6 +75,36 @@
     '.mtt-ab{display:inline-block;min-width:40px;text-align:center;font-size:18px;padding:8px 6px}';
   (document.head || document.documentElement).appendChild(css);
 
+  // ---------- ฟอนต์คำแปล (เลือกได้ โหลดจาก Google Fonts ตอนเปิด ถ้าออฟไลน์จะใช้ฟอนต์ระบบแทน) ----------
+  var FONTS = {
+    'default': { fam: "'Noto Sans Thai','Sarabun','Leelawadee UI',sans-serif", g: '' },
+    'itim':    { fam: "'Itim',sans-serif", g: 'Itim' },
+    'mali':    { fam: "'Mali',cursive", g: 'Mali:wght@400;500;700' },
+    'sarabun': { fam: "'Sarabun',sans-serif", g: 'Sarabun:wght@400;700' },
+    'kanit':   { fam: "'Kanit',sans-serif", g: 'Kanit:wght@400;600;700' },
+    'mitr':    { fam: "'Mitr',sans-serif", g: 'Mitr:wght@400;500;700' },
+    'charm':   { fam: "'Charmonman',cursive", g: 'Charmonman:wght@400;700' }
+  };
+  var fontStyle = null, loadedFonts = {};
+  function applyFont(name) {
+    var f = FONTS[name] || FONTS['default'];
+    if (f.g && !loadedFonts[f.g]) {
+      loadedFonts[f.g] = 1;
+      try {
+        var lk = document.createElement('link');
+        lk.rel = 'stylesheet';
+        lk.href = 'https://fonts.googleapis.com/css2?family=' + f.g + '&display=swap';
+        (document.head || document.documentElement).appendChild(lk);
+      } catch (e) {}
+    }
+    if (!fontStyle) {
+      fontStyle = document.createElement('style');
+      (document.head || document.documentElement).appendChild(fontStyle);
+    }
+    fontStyle.textContent = '.mtt-box,.mtt-box .mtt-in{font-family:' + f.fam + '!important}';
+  }
+  applyFont(cfg.font);
+
   function src(img) { return img.currentSrc || img.src || ''; }
   function inReader(img) { return !!(R.root && R.root.contains(img)); }
   function eligible(img) {
@@ -171,18 +201,22 @@
     if (Math.abs(lb - lf) < 0.35) fg = lb > 0.5 ? '#111111' : '#f5f5f5';
     box.style.color = fg;
     box.style.fontWeight = cfg.fontBold === false ? '500' : '700';
-    if (cfg.outline) box.style.textShadow = '0 0 2px ' + bg + ',0 0 2px ' + bg + ',0 0 3px ' + bg;
     if ((it.u || 0) >= 0.6) {
-      // พื้นสีเดียว (ช่องคำพูดปกติ): ระบายด้วยสีพื้นเดิม ขอบฟุ้ง ไม่มีกรอบ
-      box.style.background = bg;
-      box.style.borderRadius = '35%';
-      box.style.boxShadow = '0 0 4px 4px ' + bg;
+      // พื้นสีเดียว (ช่องคำพูดปกติ): ระบายตามรูปทรงช่องจริง สีพื้นตรงกลางทึบแล้วค่อยจางที่ขอบ
+      // ให้กลืนกับภาพ ไม่เป็นสี่เหลี่ยมแข็ง + เงาเรืองสีพื้นรอบตัวอักษรกันคำหลุดไปจมกับภาพ
+      box.style.background = 'radial-gradient(ellipse at 50% 50%,' + bg + ' 0%,' + bg + ' 70%,rgba(0,0,0,0) 88%)';
+      box.style.borderRadius = '50%';
+      box.style.boxShadow = '0 0 7px 6px ' + bg;
+      box.style.textShadow = '0 0 2px ' + bg + ',0 0 2px ' + bg + ',0 0 4px ' + bg + ',0 0 6px ' + bg;
+      box.__round = true;
     } else {
       // ตัวอักษรอยู่บนภาพ (เสียงประกอบ/บรรยาย): ใช้ป้ายทึบเกือบเต็ม อ่านง่าย
       box.style.background = bg;
       box.style.opacity = '0.96';
       box.style.borderRadius = '8px';
       box.style.boxShadow = '0 0 0 1px rgba(0,0,0,.18)';
+      box.style.textShadow = cfg.outline ? '0 0 2px ' + bg + ',0 0 2px ' + bg + ',0 0 3px ' + bg : '';
+      box.__round = false;
     }
   }
 
@@ -288,6 +322,8 @@
       el.style.top = Math.max(0, Math.min(h - bh, cy - bh / 2)) + 'px';
       el.style.width = bw + 'px';
       el.style.height = bh + 'px';
+      // ช่องทรงกลม/วงรี: เว้นขอบในให้ข้อความอยู่ในวงสีจริง ไม่หลุดไปตรงมุมที่ไม่มีสีรอง
+      if (el.__round) el.style.padding = Math.max(2, Math.round(bh * 0.12)) + 'px ' + Math.max(3, Math.round(bw * 0.12)) + 'px';
       el.__baseH = bh + 'px';
       fit(el);
     });
@@ -299,15 +335,19 @@
     if (!inner || inner.nodeType !== 1) return;
     if (el.__baseH) el.style.height = el.__baseH;          // คืนความสูงเดิมก่อนวัดใหม่
     el.__baseH = el.style.height;
-    var avail = el.clientHeight - 4, w = el.clientWidth - 8;
+    // วัดจาก "พื้นที่เนื้อหาจริง" (หักระยะ padding ที่ position เว้นไว้ให้ข้อความอยู่ในวงสี)
+    var cs = getComputedStyle(el);
+    var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    var padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    var avail = el.clientHeight - padY, w = el.clientWidth - padX;
     var sc = cfg.fontScale || 1;
-    var size = Math.max(9, Math.min(24 * sc, Math.round(el.clientHeight * 0.45 * sc)));
+    var size = Math.max(9, Math.min(24 * sc, Math.round((el.clientHeight - padY) * 0.5 * sc)));
     el.style.fontSize = size + 'px';
     while (size > 8 && (inner.offsetHeight > avail || inner.scrollWidth > w + 1)) {
       size -= 1;
       el.style.fontSize = size + 'px';
     }
-    if (inner.offsetHeight > avail) el.style.height = (inner.offsetHeight + 6) + 'px';
+    if (inner.offsetHeight > avail) el.style.height = (inner.offsetHeight + padY + 6) + 'px';
   }
 
   // ---------- หาภาพ ----------
@@ -772,7 +812,9 @@
     },
     config: function (c) {
       var langChanged = c.lang !== cfg.lang || c.tag !== cfg.tag;
+      var fontChanged = c.font !== cfg.font;
       cfg = c;
+      if (fontChanged) applyFont(cfg.font);
       if (langChanged) api.clear();
       if (cfg.auto || S.all) api.translateVisible(true);
       if (S.all) api.translateAll(true);
