@@ -353,6 +353,11 @@ final class Ai {
         return r.lines;
     }
 
+    /** ถาม AI แบบข้อความล้วน (ไม่ส่งภาพ) ใช้กับสรุปเรื่อง/ถาม-ตอบเนื้อเรื่อง คืนข้อความคำตอบ */
+    static String ask(Endpoint e, String system, String user, String userAgent) throws IOException {
+        return call(e, system, user, null, 0.5, userAgent).trim();
+    }
+
     // ------------------------------------------------------------------ กฎคำ
     private static List<String> words(String list) {
         List<String> out = new ArrayList<>();

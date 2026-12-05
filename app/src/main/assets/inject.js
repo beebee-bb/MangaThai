@@ -19,11 +19,16 @@
     outstanding: 0,
     seq: 0,
     all: false,           // กำลัง "แปลทั้งตอน"
-    allSet: null
+    allSet: null,
+    speaking: false,      // กำลังอ่านออกเสียง
+    speakEls: null
   };
   var R = { root: null, mode: '', prevHtml: '', prevBody: '', counter: null, prog: null, next: '' };
   // แปลตอนถัดไปเตรียมไว้ (ผลเก็บในแอป เปิดตอนถัดไปแล้วได้ภาษาไทยทันที)
   var PF = { url: '', started: false, queue: [], out: 0, total: 0 };
+  // น้องมาสคอตในโหมดอ่าน เปลี่ยนท่าตามสถานะการแปล
+  var MA = { wrap: null, img: null, bub: null, cache: {}, hideT: null };
+  var MA_SET = { idle: [11, 16, 19], translating: [10, 11, 24], success: [7, 16, 25], error: [4, 8, 18] };
 
   var css = document.createElement('style');
   css.textContent =
@@ -60,6 +65,12 @@
     '.mtt-count{bottom:8px;left:50%;transform:translateX(-50%);pointer-events:none}' +
     '.mtt-prog{top:8px;left:8px;pointer-events:none;display:none}' +
     '.mtt-save{top:8px;right:56px;font-size:16px;padding:6px 10px}' +
+    '.mtt-speak{top:8px;right:102px;font-size:16px;padding:6px 10px}' +
+    '.mtt-ma{position:absolute;left:6px;bottom:54px;width:56px;z-index:2147483300;pointer-events:none;text-align:center;display:none;opacity:.92}' +
+    '.mtt-maimg{width:100%;filter:drop-shadow(0 4px 8px #000a);animation:mtt-br 3s ease-in-out infinite}' +
+    '@keyframes mtt-br{50%{transform:translateY(-4px)}}' +
+    '.mtt-mabub{background:rgba(22,13,18,.92);border:2px solid rgba(255,255,255,.92);color:#fff;border-radius:13px;padding:5px 9px;font:12px sans-serif;margin-bottom:5px;display:none;box-shadow:0 0 10px rgba(255,255,255,.5),0 0 3px #fff}' +
+    '.mtt-box.mtt-reading{outline:3px solid #f5a623!important;outline-offset:2px;box-shadow:0 0 0 2px #f5a623,0 0 10px 3px rgba(245,166,35,.6)!important}' +
     '.mtt-auto{bottom:8px;right:8px;padding:0;display:flex;gap:2px}' +
     '.mtt-ab{display:inline-block;min-width:40px;text-align:center;font-size:18px;padding:8px 6px}';
   (document.head || document.documentElement).appendChild(css);
@@ -112,6 +123,7 @@
     S.pending.set(id, { img: img, src: s, lang: cfg.lang, tag: cfg.tag });
     S.outstanding++;
     img.classList.add('mtt-working');
+    mascot('translating', 'กำลังแปล…');
     if (/^(blob:|data:)/.test(s)) {
       try {
         var c = document.createElement('canvas');
@@ -211,6 +223,7 @@
     res.items.forEach(function (it) {
       var box = document.createElement('div');
       box.className = 'mtt-box';
+      box.__who = it.who || '';
       paint(box, it);
       setText(box, it, false);
       var holdT = null, held = false;
@@ -543,7 +556,7 @@
     });
     root.addEventListener('scroll', function () {
       clearTimeout(R.st);
-      R.st = setTimeout(function () { updateCounter(); maybePrefetch(); }, 120);
+      R.st = setTimeout(function () { updateCounter(); maybePrefetch(); saveReaderProg(); }, 150);
     }, { passive: true });
 
     // เลื่อนอัตโนมัติ (เฉพาะแนวตั้ง)
@@ -597,6 +610,7 @@
       if (!list.length) { A.setStatus('ภาพในตอนนี้เก็บไว้ไม่ได้'); return; }
       A.saveOffline(JSON.stringify({ url: location.href, title: document.title || location.hostname, pages: list }));
     }));
+    if (A.speak) root.appendChild(fab('mtt-speak', '🔊', toggleSpeak));
 
     R.counter = fab('mtt-count', '1 / ' + pages.length);
     R.prog = fab('mtt-prog', '');
@@ -616,11 +630,116 @@
     A.onReader(mode);
     if (S.all) api.translateAll(true);
     progress();
+    restoreReaderProg();
     return true;
+  }
+
+  function maSticker(n) {
+    if (MA.cache[n]) return MA.cache[n];
+    var d = A.getSticker ? A.getSticker(n) : '';
+    if (d) MA.cache[n] = d;
+    return d;
+  }
+  // แสดง/เปลี่ยนท่ามาสคอตในโหมดอ่าน (translating / success / error / idle)
+  function mascot(state, text) {
+    if (!cfg.mascot || !A.getSticker || !R.root) return;
+    if (!MA.wrap || !R.root.contains(MA.wrap)) {
+      var w = document.createElement('div');
+      w.className = 'mtt-ma';
+      var b = document.createElement('div');
+      b.className = 'mtt-mabub';
+      var im = document.createElement('img');
+      im.className = 'mtt-maimg';
+      im.alt = '';
+      w.appendChild(b);
+      w.appendChild(im);
+      R.root.appendChild(w);
+      MA.wrap = w; MA.bub = b; MA.img = im;
+    }
+    var arr = MA_SET[state] || MA_SET.idle;
+    var d = maSticker(arr[Math.floor(Math.random() * arr.length)]);
+    if (d) MA.img.src = d;
+    MA.wrap.style.display = '';
+    if (text) { MA.bub.textContent = text; MA.bub.style.display = 'block'; } else MA.bub.style.display = 'none';
+    clearTimeout(MA.hideT);
+    var wait = (state === 'success' || state === 'error') ? 2500 : 5000;
+    MA.hideT = setTimeout(function () {
+      if (S.outstanding || S.queue.length) mascot('translating', 'กำลังแปล…');
+      else if (MA.wrap) MA.wrap.style.display = 'none';     // ไม่ค้างบังเนื้อหา
+    }, wait);
+  }
+
+  // เดาเพศผู้พูดจากโน้ต "ใครพูด" ของ AI (m=ชาย f=หญิง n=บรรยาย/เสียงประกอบ)
+  function speakerGender(who) {
+    who = (who || '').split('→')[0];     // เอาเฉพาะผู้พูด ไม่เอาผู้ฟัง
+    if (/บรรยาย|เสียงประกอบ|ป้าย|ข้อความ/.test(who)) return 'n';
+    if (/หญิง|ผู้หญิง|สาว|นาง|แม่|เธอ|ยัย|ฮูหยิน|องค์หญิง|ท่านหญิง/.test(who)) return 'f';
+    if (/ชาย|ผู้ชาย|หนุ่ม|นาย|พ่อ|ท่าน|ศิษย์พี่|องค์ชาย|เฮีย|ลุง/.test(who)) return 'm';
+    return 'f';
+  }
+
+  // อ่านออกเสียง: รวบรวมกล่องคำแปลเรียงตามลำดับการอ่าน แล้วส่งให้แอปอ่าน
+  function toggleSpeak() {
+    if (S.speaking) { A.stopSpeak(); return; }     // ปุ่มกดซ้ำ = หยุด (speakEnded จะเคลียร์สถานะ)
+    var box = R.root || document;
+    var els = [].slice.call(box.querySelectorAll('.mtt-box')).filter(function (e) {
+      return !e.classList.contains('mtt-orig') && (e.textContent || '').trim();
+    });
+    els.forEach(function (e) { e.__top = e.getBoundingClientRect().top; });
+    els.sort(function (a, b) {
+      if (Math.abs(a.__top - b.__top) > 24) return a.__top - b.__top;   // บนลงล่าง
+      return a.getBoundingClientRect().left - b.getBoundingClientRect().left;
+    });
+    if (!els.length) { A.setStatus('ยังไม่มีคำแปลให้อ่าน ลองแปลก่อน'); return; }
+    S.speakEls = els;
+    S.speaking = true;
+    var sp = box.querySelector('.mtt-speak');
+    if (sp) sp.textContent = '⏹';
+    A.speak(JSON.stringify(els.map(function (e) {
+      return { t: (e.firstChild && e.firstChild.textContent) || e.textContent, g: speakerGender(e.__who) };
+    })));
+    A.setStatus('กำลังอ่านออกเสียง แตะ ⏹ เพื่อหยุด');
+  }
+  function clearSpeakHi() {
+    if (S.speakEls) S.speakEls.forEach(function (e) { e.classList.remove('mtt-reading'); });
+  }
+  function endSpeak() {
+    clearSpeakHi();
+    S.speaking = false;
+    var sp = (R.root || document).querySelector('.mtt-speak');
+    if (sp) sp.textContent = '🔊';
+  }
+
+  function readerFrac() {
+    var r = R.root;
+    if (!r) return 0;
+    if (R.mode === 'v') return r.scrollHeight <= r.clientHeight ? 0 : r.scrollTop / (r.scrollHeight - r.clientHeight);
+    return r.scrollWidth <= r.clientWidth ? 0 : Math.abs(r.scrollLeft) / (r.scrollWidth - r.clientWidth);
+  }
+  function saveReaderProg() {
+    if (!R.root) return;
+    var f = readerFrac();
+    if (Math.abs(f - (R.lastSaved || 0)) > 0.01) { R.lastSaved = f; A.saveProgress(location.href, f); }
+  }
+  // เลื่อนกลับไปจุดที่อ่านค้างไว้ หลังภาพโหลดจนความสูงนิ่งแล้ว ถ้าผู้ใช้เลื่อนเองก่อน ให้ยกเลิก
+  function restoreReaderProg() {
+    var f = parseFloat(A.getProgress(location.href) || '0');
+    if (!(f > 0.03 && f < 0.98) || !R.root) return;
+    var r = R.root, tries = 0, userMoved = false;
+    function onMove() { userMoved = true; }
+    r.addEventListener('touchstart', onMove, { passive: true, once: true });
+    (function go() {
+      if (!R.root || userMoved) { r.removeEventListener('touchstart', onMove); return; }
+      if (R.mode === 'v') r.scrollTop = f * (r.scrollHeight - r.clientHeight);
+      else r.scrollLeft = (R.mode === 'hr' ? -1 : 1) * f * (r.scrollWidth - r.clientWidth);
+      if (++tries < 12) setTimeout(go, 400);
+      else { r.removeEventListener('touchstart', onMove); A.setStatus('อ่านต่อจากที่ค้างไว้ ' + Math.round(f * 100) + '%'); }
+    })();
   }
 
   function closeReader(silent) {
     if (!R.root) return;
+    if (S.speaking) { A.stopSpeak && A.stopSpeak(); endSpeak(); }
     R.root.remove();
     R.root = null;
     R.counter = R.prog = null;
@@ -642,11 +761,14 @@
       if (!job) return;
       if (job.lang !== cfg.lang || job.tag !== cfg.tag || src(job.img) !== job.src) return;
       build(job, res);
+      if (S.outstanding || S.queue.length) mascot('translating', 'กำลังแปล…');
+      else mascot('success', 'แปลเสร็จแล้ว ♡');
     },
     onError: function (id, msg) {
       if (id.charAt(0) === 'p') { PF.out = Math.max(0, PF.out - 1); pumpPrefetch(); return; }
       var job = finish(id);
       if (job && msg) A.setStatus(msg);
+      if (job) mascot('error', 'มีบางภาพแปลไม่ได้');
     },
     config: function (c) {
       var langChanged = c.lang !== cfg.lang || c.tag !== cfg.tag;
@@ -690,6 +812,7 @@
         if (img.complete && img.naturalWidth) request(img, !!R.root);
       }
       progress();
+      if (S.allSet.size) mascot('translating', 'กำลังแปลทั้งตอน…');
       if (!quiet) A.setStatus(S.allSet.size ? 'กำลังแปลทั้งตอน ' + S.allSet.size + ' ภาพ…' : 'ภาพในตอนนี้แปลครบแล้ว');
     },
     reader: function (mode) {
@@ -708,6 +831,16 @@
         fit(o.el);
       });
     },
+    // แอปกำลังอ่านช่องที่ i: ไฮไลต์และเลื่อนจอไปหา
+    hi: function (i) {
+      if (!S.speakEls) return;
+      clearSpeakHi();
+      var el = S.speakEls[i];
+      if (!el) return;
+      el.classList.add('mtt-reading');
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { }
+    },
+    speakEnded: endSpeak,
     // ปุ่มเสียง: เลื่อนไปหน้าถัดไป/ก่อนหน้า
     page: function (dir) {
       var r = R.root;

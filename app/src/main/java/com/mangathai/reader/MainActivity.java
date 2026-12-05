@@ -10,6 +10,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
@@ -44,8 +46,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +73,7 @@ public class MainActivity extends Activity implements Engine.Callback {
     private View row1View, row2View;
     private boolean readerOpen, barsHidden;
     private String watchUrl;
+    private String libFilter = "";
     /** เว็บโหลดค้างนานเกิน 20 วินาที: บอกผู้ใช้ว่าน่าจะเกิดจากอะไร แทนที่จะค้างเงียบ */
     private final Runnable loadWatch = () -> {
         if (isFinishing() || web.getProgress() >= 60) return;
@@ -122,6 +128,7 @@ public class MainActivity extends Activity implements Engine.Callback {
         cacheDir.mkdirs();
         engine.diskDir = cacheDir;
         new Thread(engine::trimDisk).start();
+        Library.migrateBookmarks(prefs);
 
         buildUi();
         setupWeb();
@@ -164,6 +171,7 @@ public class MainActivity extends Activity implements Engine.Callback {
         super.onPause();
         web.onPause();
         CookieManager.getInstance().flush();
+        stopSpeak();
         syncNow(false);
     }
 
@@ -176,8 +184,155 @@ public class MainActivity extends Activity implements Engine.Callback {
     @Override
     protected void onDestroy() {
         engine.shutdown();
+        if (tts != null) tts.shutdown();
         web.destroy();
         super.onDestroy();
+    }
+
+    // ===================================================================
+    // อ่านออกเสียงภาษาไทย ด้วยเสียงที่มากับเครื่อง (Android TTS) ฟรี ไม่ต้องใช้เน็ต
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String[] speakLines = new String[0];
+    private char[] speakGenders = new char[0];
+    private android.media.MediaPlayer speakMp;
+    private volatile boolean speakCancel;
+    private volatile java.util.concurrent.CountDownLatch speakLatch;
+
+    private void startSpeak(String json) {
+        try {
+            JSONArray a = new JSONArray(json);
+            String[] lines = new String[a.length()];
+            char[] gs = new char[a.length()];
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null) { lines[i] = o.optString("t", ""); gs[i] = firstChar(o.optString("g", "f"), 'f'); }
+                else { lines[i] = a.optString(i, ""); gs[i] = 'f'; }     // รองรับรูปแบบเก่า (ข้อความล้วน)
+            }
+            speakLines = lines;
+            speakGenders = gs;
+        } catch (Exception e) {
+            return;
+        }
+        if (speakLines.length == 0) { showStatus("ไม่มีคำแปลให้อ่าน"); return; }
+        String source = prefs.getString("ttsSource", "device");
+        if (!"device".equals(source)) { startCloudSpeak(source); return; }
+        if (tts == null) {
+            showStatus("กำลังเตรียมเสียงอ่าน…");
+            tts = new TextToSpeech(this, status -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (!ttsReady) { ui.post(() -> showStatus("เครื่องนี้ยังไม่มีเสียงอ่าน")); return; }
+                int r = tts.setLanguage(new java.util.Locale("th", "TH"));
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ui.post(() -> showStatus("ยังไม่มีเสียงภาษาไทย ติดตั้งได้ที่ ตั้งค่า → ภาษาและการป้อนข้อมูล → เสียงพูด (TTS)"));
+                    return;
+                }
+                tts.setOnUtteranceProgressListener(speakListener);
+                ui.post(this::speakAll);
+            });
+        } else if (ttsReady) {
+            speakAll();
+        }
+    }
+
+    private final UtteranceProgressListener speakListener = new UtteranceProgressListener() {
+        @Override
+        public void onStart(String id) {
+            ui.post(() -> js("window.__mtt&&__mtt.hi(" + id + ")"));
+        }
+
+        @Override
+        public void onDone(String id) {
+            try {
+                if (Integer.parseInt(id) >= speakLines.length - 1) ui.post(() -> js("window.__mtt&&__mtt.speakEnded()"));
+            } catch (Exception ignored) { }
+        }
+
+        @Override
+        public void onError(String id) { }
+    };
+
+    private void speakAll() {
+        if (!ttsReady) return;
+        float rate = prefs.getInt("ttsRate", 10) / 10f;     // 1.0 = ปกติ
+        tts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
+        tts.stop();
+        for (int i = 0; i < speakLines.length; i++) {
+            String t = speakLines[i];
+            if (t == null || t.trim().isEmpty()) continue;
+            tts.speak(t, i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, String.valueOf(i));
+        }
+    }
+
+    private static char firstChar(String s, char def) {
+        return s == null || s.isEmpty() ? def : s.charAt(0);
+    }
+
+    // เสียงคลาวด์: โหลดเสียงทีละบรรทัดแล้วเล่นต่อกัน รอให้เล่นจบก่อนค่อยโหลดบรรทัดถัดไป
+    private void startCloudSpeak(String source) {
+        String key = prefs.getString("ttsKey", "").trim();
+        if (key.isEmpty() && "openai".equals(source)) key = prefs.getString("key:openai", "").trim();
+        if (key.isEmpty()) {
+            showStatus("ใส่คีย์เสียงคลาวด์ก่อน (AI ⚙ → แหล่งเสียงอ่าน)");
+            js("window.__mtt&&__mtt.speakEnded()");
+            return;
+        }
+        final String fkey = key;
+        speakCancel = false;
+        showStatus("กำลังโหลดเสียงคลาวด์…");
+        new Thread(() -> {
+            for (int i = 0; i < speakLines.length && !speakCancel; i++) {
+                String t = speakLines[i];
+                if (t == null || t.trim().isEmpty()) continue;
+                byte[] mp3;
+                try {
+                    mp3 = CloudTts.synth(source, fkey, t, i < speakGenders.length ? speakGenders[i] : 'f', engine.userAgent);
+                } catch (IOException e) {
+                    final String msg = e.getMessage();
+                    ui.post(() -> showStatus("เสียงคลาวด์: " + msg));
+                    break;
+                }
+                if (mp3 == null || mp3.length == 0 || speakCancel) continue;
+                File f = new File(getCacheDir(), "tts" + (i & 1) + ".mp3");
+                try (FileOutputStream os = new FileOutputStream(f)) { os.write(mp3); } catch (IOException e) { continue; }
+                java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                speakLatch = latch;
+                final int idx = i;
+                ui.post(() -> {
+                    if (speakCancel) { latch.countDown(); return; }
+                    js("window.__mtt&&__mtt.hi(" + idx + ")");
+                    playClip(f.getAbsolutePath(), latch);
+                });
+                try { latch.await(); } catch (InterruptedException e) { break; }
+            }
+            ui.post(() -> js("window.__mtt&&__mtt.speakEnded()"));
+        }).start();
+    }
+
+    private void playClip(String path, java.util.concurrent.CountDownLatch latch) {
+        try {
+            if (speakMp != null) { speakMp.release(); speakMp = null; }
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            speakMp = mp;
+            mp.setDataSource(path);
+            mp.setOnCompletionListener(m -> latch.countDown());
+            mp.setOnErrorListener((m, a, b) -> { latch.countDown(); return true; });
+            mp.prepare();
+            float rate = prefs.getInt("ttsRate", 10) / 10f;
+            if (rate != 1.0f) {
+                try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(Math.max(0.5f, Math.min(2.0f, rate)))); } catch (Exception ignored) { }
+            }
+            mp.start();
+        } catch (Exception e) {
+            latch.countDown();
+        }
+    }
+
+    private void stopSpeak() {
+        speakCancel = true;
+        if (tts != null) tts.stop();
+        if (speakMp != null) { try { speakMp.stop(); } catch (Exception ignored) { } speakMp.release(); speakMp = null; }
+        if (speakLatch != null) speakLatch.countDown();
     }
 
     /** โหมดอ่าน: ปุ่มลดเสียง = หน้าถัดไป ปุ่มเพิ่มเสียง = ย้อนกลับ */
@@ -398,6 +553,10 @@ public class MainActivity extends Activity implements Engine.Callback {
         all.setOnClickListener(v -> js("window.__mtt&&__mtt.translateAll(false)"));
         row2.addView(all);
 
+        Button story = smallButton("📝 เรื่องนี้");
+        story.setOnClickListener(v -> openStoryPanel());
+        row2.addView(story);
+
         btnAuto = smallButton("แปลอัตโนมัติ");
         setOn(btnAuto, auto);
         btnAuto.setOnClickListener(v -> {
@@ -575,6 +734,7 @@ public class MainActivity extends Activity implements Engine.Callback {
             o.put("tag", cacheTag());
             o.put("reader", prefs.getString("readerKeep", ""));
             o.put("prefetch", prefs.getBoolean("prefetch", true));
+            o.put("mascot", prefs.getBoolean("mascotOn", true));
             o.put("fontScale", fontScale());
             o.put("fontBold", prefs.getBoolean("fontBold", true));
             o.put("outline", prefs.getBoolean("outline", false));
@@ -693,6 +853,135 @@ public class MainActivity extends Activity implements Engine.Callback {
                 if (manual) ui.post(() -> showStatus("ซิงก์ไม่ได้: " + e.getMessage()));
             }
         }).start();
+    }
+
+    // ===================================================================
+    // สำรองและกู้คืนข้อมูล (ประวัติ คลัง คำเฉพาะ ความจำ AI การตั้งค่า) เป็นไฟล์ที่ผู้ใช้เลือกที่เก็บเอง
+    private static final int REQ_BACKUP = 4101, REQ_RESTORE = 4102;
+    private boolean backupWithKeys;
+
+    private void startBackup() {
+        boolean hasKey = false;
+        for (String p : Ai.PROVIDERS) if (!prefs.getString("key:" + p, "").isEmpty()) hasKey = true;
+        if (!hasKey) { backupWithKeys = false; chooseBackupTarget(); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("สำรองข้อมูล")
+                .setMessage("ใส่คีย์ AI ลงในไฟล์สำรองด้วยไหม?\n\nใส่ด้วย = กู้คืนแล้วไม่ต้องกรอกคีย์ใหม่ แต่ต้องเก็บไฟล์ให้ดี อย่าส่งต่อใคร\nไม่ใส่ = ปลอดภัยกว่า แต่กู้คืนแล้วต้องกรอกคีย์เอง")
+                .setPositiveButton("ใส่คีย์ด้วย", (d, w) -> { backupWithKeys = true; chooseBackupTarget(); })
+                .setNegativeButton("ไม่ใส่คีย์", (d, w) -> { backupWithKeys = false; chooseBackupTarget(); })
+                .show();
+    }
+
+    private void chooseBackupTarget() {
+        String name = "mangathai-backup-"
+                + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date()) + ".json";
+        try {
+            Intent in = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, name);
+            startActivityForResult(in, REQ_BACKUP);
+        } catch (Exception e) {
+            showStatus("เครื่องนี้ไม่รองรับการเลือกที่เก็บไฟล์");
+        }
+    }
+
+    private void startRestore() {
+        try {
+            Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startActivityForResult(in, REQ_RESTORE);
+        } catch (Exception e) {
+            showStatus("เครื่องนี้ไม่รองรับการเลือกไฟล์");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req == REQ_BACKUP) writeBackup(data.getData());
+        else if (req == REQ_RESTORE) confirmRestore(data.getData());
+    }
+
+    private void writeBackup(Uri uri) {
+        try {
+            JSONObject all = new JSONObject();
+            all.put("app", "MangaThai");
+            all.put("ver", BuildConfig.BUILD_NO);
+            all.put("at", System.currentTimeMillis());
+            JSONObject data = new JSONObject();
+            for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+                String k = e.getKey();
+                if (k.startsWith("prog:")) continue;                      // ตำแหน่งอ่านค้าง ไม่ต้องสำรอง เยอะและไม่สำคัญ
+                if (!backupWithKeys && (k.startsWith("key:") || k.equals("syncKey") || k.equals("proxyKey"))) continue;
+                Object v = e.getValue();
+                if (v instanceof Boolean) data.put(k, ((Boolean) v));
+                else if (v instanceof Integer) data.put(k, ((Integer) v));
+                else if (v instanceof Long) data.put(k, ((Long) v));
+                else if (v instanceof Float) data.put(k, (double) (Float) v);
+                else if (v != null) data.put(k, v.toString());
+            }
+            all.put("data", data);
+            byte[] bytes = all.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = getContentResolver().openOutputStream(uri, "w")) {
+                if (os == null) throw new IOException("เขียนไฟล์ไม่ได้");
+                os.write(bytes);
+            }
+            showStatus("สำรองข้อมูลแล้ว " + data.length() + " รายการ" + (backupWithKeys ? " (มีคีย์ AI)" : ""));
+        } catch (Exception e) {
+            showStatus("สำรองข้อมูลไม่สำเร็จ: " + e.getMessage());
+        }
+    }
+
+    private void confirmRestore(Uri uri) {
+        new AlertDialog.Builder(this)
+                .setTitle("กู้คืนข้อมูล")
+                .setMessage("จะเขียนข้อมูลจากไฟล์นี้ทับของเดิมในแอป (ประวัติ คลัง คำเฉพาะ ความจำ AI การตั้งค่า) ดำเนินการต่อไหม?")
+                .setNegativeButton("ยกเลิก", null)
+                .setPositiveButton("กู้คืน", (d, w) -> readBackup(uri))
+                .show();
+    }
+
+    private void readBackup(Uri uri) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("อ่านไฟล์ไม่ได้");
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    if (out.size() > 20 * 1024 * 1024) throw new IOException("ไฟล์ใหญ่เกินไป");
+                }
+            }
+            JSONObject all = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
+            if (!"MangaThai".equals(all.optString("app"))) throw new IOException("ไม่ใช่ไฟล์สำรองของ MangaThai");
+            JSONObject data = all.getJSONObject("data");
+            SharedPreferences.Editor e = prefs.edit();
+            java.util.Iterator<String> it = data.keys();
+            int n = 0;
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = data.get(k);
+                if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) e.putInt(k, (Integer) v);
+                else if (v instanceof Long) e.putLong(k, (Long) v);
+                else if (v instanceof Double) {
+                    double dv = (Double) v;             // แยกจำนวนเต็ม (เวลา) กับทศนิยม
+                    if (dv == Math.floor(dv) && Math.abs(dv) < 9.0e15) e.putLong(k, (long) dv);
+                    else e.putString(k, String.valueOf(dv));
+                } else e.putString(k, v.toString());
+                n++;
+            }
+            e.apply();
+            engine.resetPauses();
+            final int cnt = n;
+            new AlertDialog.Builder(this)
+                    .setTitle("กู้คืนแล้ว " + cnt + " รายการ")
+                    .setMessage("แนะนำให้ปิดแล้วเปิดแอปใหม่ เพื่อให้ข้อมูลที่กู้คืนแสดงครบทุกหน้า")
+                    .setPositiveButton("ตกลง", (d, w) -> showHome())
+                    .show();
+        } catch (Exception ex) {
+            showStatus("กู้คืนไม่สำเร็จ: " + ex.getMessage());
+        }
     }
 
     private void openOffline(String id) {
@@ -819,6 +1108,95 @@ public class MainActivity extends Activity implements Engine.Callback {
         });
     }
 
+    // ===================================================================
+    // เฟส 2: สรุปเรื่อง + ถาม-ตอบเนื้อเรื่อง (เฉพาะจากที่อ่าน/แปลมาแล้ว กันสปอยล์ ไม่แต่งข้อมูล)
+    private void openStoryPanel() {
+        String page = web.getUrl();
+        if (page == null || !page.startsWith("http")) {
+            showStatus("เปิดหน้าการ์ตูนเรื่องที่ต้องการก่อน แล้วกด 📝 เรื่องนี้ อีกครั้ง");
+            return;
+        }
+        final String sk = Ai.seriesKey(page);
+        final String notes = prefs.getString("notes:" + sk, "").trim();
+        final String gloss = prefs.getString("gloss:" + sk, "").trim();
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        sv.addView(box);
+
+        box.addView(label("เรื่อง: " + sk.replaceFirst("^title:", "")));
+        if (notes.isEmpty() && gloss.isEmpty())
+            box.addView(hint("ยังไม่มีข้อมูลเรื่องนี้ ลองกด ⚡ แปลทั้งตอน สักตอนก่อน แล้ว AI จะจำเนื้อเรื่องและตัวละครให้ จากนั้นค่อยมาสรุป/ถามได้"));
+        else
+            box.addView(hint("สรุปและตอบจาก \"ความจำของ AI\" เท่าที่คุณอ่าน/แปลมาแล้วเท่านั้น เพื่อกันสปอยล์ ถ้ายังอ่านไม่ถึง AI จะบอกว่าไม่ทราบ"));
+
+        if (!notes.isEmpty()) {
+            box.addView(label("สิ่งที่ AI จำได้เกี่ยวกับเรื่องนี้ (ตัวละคร/เนื้อเรื่อง)"));
+            TextView nv = new TextView(this);
+            nv.setText(notes);
+            nv.setTextSize(13);
+            nv.setTextColor(0xFF444444);
+            nv.setPadding(0, dp(2), 0, dp(8));
+            box.addView(nv);
+        }
+
+        final TextView result = new TextView(this);
+        result.setTextSize(14);
+        result.setTextColor(0xFF1F2328);
+        result.setTextIsSelectable(true);
+        result.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+        Button sumBtn = new Button(this);
+        sumBtn.setText("📖 สรุปเรื่องย่อ (เท่าที่อ่าน)");
+        sumBtn.setAllCaps(false);
+        sumBtn.setOnClickListener(v -> askStory(sk, notes, gloss,
+                "สรุปเนื้อเรื่องและตัวละครสำคัญของการ์ตูนเรื่องนี้แบบย่อ อ่านง่าย เป็นภาษาไทย", result));
+        box.addView(sumBtn);
+
+        box.addView(label("ถามเกี่ยวกับเรื่องนี้ (เช่น ตัวละครนี้คือใคร, สรุปตอนที่แล้ว)"));
+        final EditText q = field("", false);
+        q.setHint("พิมพ์คำถาม…");
+        box.addView(q);
+        Button askBtn = new Button(this);
+        askBtn.setText("ถาม AI");
+        askBtn.setAllCaps(false);
+        askBtn.setOnClickListener(v -> {
+            String qq = q.getText().toString().trim();
+            if (qq.isEmpty()) { q.setError("พิมพ์คำถามก่อน"); return; }
+            askStory(sk, notes, gloss, qq, result);
+        });
+        box.addView(askBtn);
+        box.addView(result);
+
+        new AlertDialog.Builder(this).setTitle("📝 เรื่องนี้").setView(sv).setPositiveButton("ปิด", null).show();
+    }
+
+    private void askStory(String sk, String notes, String gloss, String question, TextView result) {
+        if (!aiReady()) { showStatus("ใส่คีย์ AI ก่อน (กด AI ⚙)"); return; }
+        Ai.Config c = aiConfig(web.getUrl());
+        if (c == null || c.endpoints.isEmpty()) { showStatus("ยังไม่พร้อมใช้ AI (ตรวจคีย์ใน AI ⚙)"); return; }
+        if (notes.isEmpty() && gloss.isEmpty()) { showStatus("ยังไม่มีข้อมูลเรื่องนี้ ลองแปลสักตอนก่อน"); return; }
+        result.setText("กำลังคิด…");
+        final String sys = "You are a helpful assistant for a Thai manga reader. Answer in Thai. "
+                + "Use ONLY the story notes and glossary provided below, which cover ONLY what the reader has read so far. "
+                + "Do NOT invent facts and do NOT reveal anything beyond these notes (no spoilers of future chapters). "
+                + "If the answer is not in the notes, say clearly that it isn't in what has been read yet.";
+        final String user = "Story notes:\n" + (notes.isEmpty() ? "(none)" : notes)
+                + "\n\nGlossary (names/terms):\n" + (gloss.isEmpty() ? "(none)" : gloss)
+                + "\n\nRequest: " + question;
+        new Thread(() -> {
+            String out = null, err = "AI ไม่ตอบ";
+            for (Ai.Endpoint ep : c.endpoints) {
+                try { out = Ai.ask(ep, sys, user, engine.userAgent); break; }
+                catch (Exception e) { err = e.getMessage() == null ? err : e.getMessage(); }
+            }
+            final String fout = out, ferr = err;
+            ui.post(() -> result.setText(fout != null && !fout.isEmpty() ? fout : "ขอโทษค่ะ ตอบไม่ได้ตอนนี้: " + ferr));
+        }).start();
+    }
+
     private void openAiSettings(Button btnAi) {
         String page = web.getUrl();
         boolean onSeries = page != null && page.startsWith("http");
@@ -942,6 +1320,70 @@ public class MainActivity extends Activity implements Engine.Callback {
         outline.setChecked(prefs.getBoolean("outline", false));
         box.addView(outline);
 
+        box.addView(label("เสียงอ่าน (ปุ่ม 🔊 ในโหมดอ่าน ใช้เสียงภาษาไทยที่มากับเครื่อง)"));
+        Spinner rateSpin = new Spinner(this);
+        String[] rateNames = {"ช้า", "ค่อนข้างช้า", "ปกติ", "ค่อนข้างเร็ว", "เร็ว"};
+        final int[] rateVals = {7, 9, 10, 13, 16};
+        ArrayAdapter<String> rad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, rateNames);
+        rad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        rateSpin.setAdapter(rad);
+        int curRate = prefs.getInt("ttsRate", 10), rsel = 2;
+        for (int i = 0; i < rateVals.length; i++) if (rateVals[i] == curRate) rsel = i;
+        rateSpin.setSelection(rsel);
+        box.addView(rateSpin);
+
+        box.addView(label("แหล่งเสียงอ่าน"));
+        Spinner srcSpin = new Spinner(this);
+        ArrayAdapter<String> srcad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, CloudTts.SOURCE_NAMES);
+        srcad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        srcSpin.setAdapter(srcad);
+        String curSrc = prefs.getString("ttsSource", "device");
+        for (int i = 0; i < CloudTts.SOURCES.length; i++) if (CloudTts.SOURCES[i].equals(curSrc)) srcSpin.setSelection(i);
+        box.addView(srcSpin);
+        final TextView ttsKeyHint = hint("");
+        box.addView(ttsKeyHint);
+        final EditText ttsKey = field(prefs.getString("ttsKey", ""), false);
+        ttsKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(ttsKey);
+        Runnable showTtsKey = () -> {
+            String src = CloudTts.SOURCES[srcSpin.getSelectedItemPosition()];
+            boolean cloud = !"device".equals(src);
+            ttsKeyHint.setVisibility(cloud ? View.VISIBLE : View.GONE);
+            ttsKey.setVisibility(cloud ? View.VISIBLE : View.GONE);
+            if (cloud) ttsKeyHint.setText(CloudTts.keyHint(src));
+        };
+        showTtsKey.run();
+        srcSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) { showTtsKey.run(); }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> a) { }
+        });
+        box.addView(hint("เสียงคลาวด์จะแยกเสียงชาย/หญิง/บรรยาย ตามตัวละครที่ AI ตรวจได้ แต่ใช้เน็ตและคิดเงินตามการใช้ของค่ายนั้น"));
+
+        CheckBox mascotCb = new CheckBox(this);
+        mascotCb.setText("แสดงน้องมาสคอต (หน้าแรก และตอนแปลในโหมดอ่าน)");
+        mascotCb.setChecked(prefs.getBoolean("mascotOn", true));
+        box.addView(mascotCb);
+        box.addView(hint("หลังทักทาย น้องจะหุบตัวเล็กไปมุมจอ ไม่บังข้อความ แตะเพื่อให้โผล่มาคุย กด ✕ เพื่อซ่อน"));
+        LinearLayout mrow = new LinearLayout(this);
+        mrow.setOrientation(LinearLayout.HORIZONTAL);
+        Spinner mSizeSpin = new Spinner(this);
+        ArrayAdapter<String> msa = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, new String[]{"เล็ก", "กลาง", "ใหญ่"});
+        msa.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSizeSpin.setAdapter(msa);
+        mSizeSpin.setSelection(Math.max(0, Math.min(2, prefs.getInt("mascotSize", 1))));
+        Spinner mCornerSpin = new Spinner(this);
+        ArrayAdapter<String> mca = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, new String[]{"มุมขวา", "มุมซ้าย"});
+        mca.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mCornerSpin.setAdapter(mca);
+        mCornerSpin.setSelection("left".equals(prefs.getString("mascotCorner", "right")) ? 1 : 0);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        mrow.addView(mSizeSpin, half);
+        mrow.addView(mCornerSpin, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(mrow);
+
         box.addView(label("สไตล์การแปล"));
         Spinner styleSpin = new Spinner(this);
         ArrayAdapter<String> sad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, Ai.STYLE_NAMES);
@@ -1046,6 +1488,12 @@ public class MainActivity extends Activity implements Engine.Callback {
                     e.putInt("fontSize", fontSpin.getSelectedItemPosition());
                     e.putBoolean("fontBold", bold.isChecked());
                     e.putBoolean("outline", outline.isChecked());
+                    e.putInt("ttsRate", rateVals[rateSpin.getSelectedItemPosition()]);
+                    e.putString("ttsSource", CloudTts.SOURCES[srcSpin.getSelectedItemPosition()]);
+                    e.putString("ttsKey", ttsKey.getText().toString().trim());
+                    e.putBoolean("mascotOn", mascotCb.isChecked());
+                    e.putInt("mascotSize", mSizeSpin.getSelectedItemPosition());
+                    e.putString("mascotCorner", mCornerSpin.getSelectedItemPosition() == 1 ? "left" : "right");
                     e.putString("syncUrl", syncUrl.getText().toString().trim());
                     e.putString("syncKey", syncKey.getText().toString().trim());
                     if (namesTaken[0]) e.remove("names:" + series);
@@ -1242,6 +1690,9 @@ public class MainActivity extends Activity implements Engine.Callback {
             }
         } catch (Exception ignored) { }
         prefs.edit().putString("history", nh.toString()).apply();
+        Library.upsert(prefs, k, url, title, "reading");     // เพิ่มเข้าคลังอัตโนมัติเมื่อเริ่มอ่าน
+        if (!url.equals(prefs.getString("lastCh", "")))      // นับจำนวนตอนที่เปิดอ่าน (ไม่นับซ้ำตอนเดิมติดกัน)
+            prefs.edit().putString("lastCh", url).putInt("chaptersTotal", prefs.getInt("chaptersTotal", 0) + 1).apply();
     }
 
     private static String ago(long t) {
@@ -1255,6 +1706,16 @@ public class MainActivity extends Activity implements Engine.Callback {
     private void handleAppLink(Uri u) {
         if ("clearhistory".equals(u.getHost())) { prefs.edit().remove("history").apply(); showHome(); return; }
         if ("home".equals(u.getHost())) { showHome(); return; }
+        if ("aisettings".equals(u.getHost())) { openAiSettings(btnAiMain); return; }
+        if ("backup".equals(u.getHost())) { startBackup(); return; }
+        if ("restore".equals(u.getHost())) { startRestore(); return; }
+        if ("lib".equals(u.getHost())) { libFilter = u.getQueryParameter("f"); showHome(); return; }
+        if ("libset".equals(u.getHost())) {
+            Library.setStatus(prefs, u.getQueryParameter("k"), u.getQueryParameter("s"));
+            showHome();
+            return;
+        }
+        if ("libdel".equals(u.getHost())) { Library.remove(prefs, u.getQueryParameter("k")); showHome(); return; }
         if ("retry".equals(u.getHost())) { String r = u.getQueryParameter("u"); if (r != null) load(r); return; }
         if ("chrome".equals(u.getHost())) { String r = u.getQueryParameter("u"); if (r != null) openExternal(r); return; }
         if ("sync".equals(u.getHost())) { syncNow(true); return; }
@@ -1297,19 +1758,80 @@ public class MainActivity extends Activity implements Engine.Callback {
     }
 
     private void showHome() {
+        boolean mascot = prefs.getBoolean("mascotOn", true);
+        int msz = prefs.getInt("mascotSize", 1);
+        int mW = msz == 0 ? 90 : msz == 2 ? 128 : 108;          // ขนาดน้องมาสคอต
+        boolean mLeft = "left".equals(prefs.getString("mascotCorner", "right"));
+        String mSide = mLeft ? "left" : "right", mOpp = mLeft ? "right" : "left";
         StringBuilder h = new StringBuilder();
         h.append("<!doctype html><html><head><meta charset='utf-8'>")
          .append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
-         .append("<style>body{font-family:sans-serif;margin:0;padding:18px;color:#222;background:#f8f9fa}")
-         .append("h2{margin:4px 0 4px;color:#3b5bdb}p{color:#555;line-height:1.5}")
-         .append(".bm{display:flex;align-items:center;background:#fff;border-radius:12px;padding:12px;margin:8px 0;box-shadow:0 1px 3px rgba(0,0,0,.1)}")
-         .append(".bm a{flex:1;color:#222;text-decoration:none;font-weight:600;overflow:hidden;text-overflow:ellipsis}")
-         .append(".bm small{display:block;color:#888;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}")
-         .append(".del{color:#e03131;text-decoration:none;padding:4px 8px;font-size:14px}")
-         .append(".tip{background:#fff;border-radius:12px;padding:12px 14px;margin-top:16px}")
-         .append(".tip li{margin:6px 0;color:#444}</style></head><body>")
-         .append("<h2>อ่านการ์ตูนแปลไทย</h2>")
-         .append("<p>พิมพ์ชื่อเว็บการ์ตูนในช่องด้านบน แล้วเลือกภาษาของเรื่อง ภาพจะถูกแปลเป็นไทยระหว่างที่เลื่อนอ่าน</p>");
+         .append("<style>")
+         .append("*{box-sizing:border-box}")
+         .append("body{font-family:sans-serif;margin:0;padding:16px 16px 160px;color:#f3e3e8;")
+         .append("background:#0e0a0f;background-image:radial-gradient(120% 60% at 50% -10%,#3a0d1c 0%,#1a0a12 45%,#0c0709 100%);min-height:100vh}")
+         .append("a{color:#ff9fb0}")
+         .append(".logo{font-size:26px;font-weight:800;letter-spacing:.5px;margin:2px 0 0}")
+         .append(".logo b{color:#ff2f4d}")
+         .append(".tag{color:#caa7b2;margin:2px 0 14px;font-size:14px}")
+         .append("h3{margin:20px 0 8px;color:#ff6b84;font-size:16px}")
+         .append(".card{background:rgba(32,16,23,.72);border:1px solid rgba(224,46,78,.35);border-radius:16px;")
+         .append("box-shadow:0 2px 14px rgba(0,0,0,.45),inset 0 0 20px rgba(224,46,78,.06)}")
+         .append(".bm{display:flex;align-items:center;padding:12px;margin:8px 0}")
+         .append(".bm a{flex:1;color:#f3e3e8;text-decoration:none;font-weight:600;overflow:hidden;text-overflow:ellipsis}")
+         .append(".bm small{display:block;color:#a98a95;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}")
+         .append(".del{color:#ff5a74;text-decoration:none;padding:4px 8px;font-size:13px}")
+         .append(".stats{display:flex;gap:10px;margin:10px 0}")
+         .append(".stat{flex:1;text-align:center;padding:14px 6px}")
+         .append(".stat .n{font-size:24px;font-weight:800;color:#ff2f4d}")
+         .append(".stat .l{font-size:12px;color:#b89aa3;margin-top:2px}")
+         .append(".feat{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}")
+         .append(".feat a{flex:1 1 28%;min-width:96px;text-align:center;padding:12px 6px;text-decoration:none;color:#f3e3e8;font-size:13px}")
+         .append(".feat a .i{font-size:20px;display:block;margin-bottom:4px}")
+         .append(".prog{height:7px;background:rgba(255,255,255,.12);border-radius:5px;overflow:hidden;margin:7px 0 2px}")
+         .append(".prog>i{display:block;height:100%;background:linear-gradient(90deg,#ff2f4d,#ff6b84)}")
+         .append(".chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}")
+         .append(".chip{background:rgba(224,46,78,.14);color:#ff9fb0;text-decoration:none;padding:5px 12px;border-radius:16px;font-size:13px;border:1px solid rgba(224,46,78,.3)}")
+         .append(".chip.on{background:#e0213a;color:#fff;border-color:#e0213a}")
+         .append(".acts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}")
+         .append(".acts a{font-size:12px;color:#ff9fb0;text-decoration:none;background:rgba(224,46,78,.12);padding:3px 8px;border-radius:10px}")
+         .append(".acts a.d{color:#ff6a6a;background:rgba(255,80,80,.14)}")
+         .append(".st{display:inline-block;font-size:11px;color:#fff;background:rgba(224,46,78,.55);border-radius:8px;padding:1px 7px;margin-left:6px;vertical-align:middle}")
+         .append(".pct{color:#ff6b84;font-weight:600}")
+         .append(".tip{padding:12px 16px;margin-top:16px}.tip li{margin:6px 0;color:#cdb4bc}.tip b{color:#ff9fb0}")
+         .append(".foot{text-align:center;color:#8d7580;font-size:13px;margin-top:18px}")
+         .append("#mwrap{position:fixed;" + mSide + ":6px;bottom:6px;width:" + mW + "px;z-index:60;animation:br 3.2s ease-in-out infinite}")
+         .append("@keyframes br{50%{transform:translateY(-5px)}}")
+         .append("#mascot{width:100%;display:block;cursor:pointer;filter:drop-shadow(0 6px 14px #000b);transition:transform .35s ease,opacity .35s;transform-origin:bottom " + mSide + "}")
+         .append("#mascot.tuck{transform:scale(.52);opacity:.92}")
+         .append("#mascot.bo{animation:bo .5s ease}@keyframes bo{50%{transform:translateY(-16px)}}")
+         .append("#mclose{position:absolute;top:-4px;" + mOpp + ":-4px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;border:1px solid rgba(255,255,255,.55);font:13px/20px sans-serif;text-align:center;cursor:pointer;display:none;z-index:2}")
+         .append("#bubble{position:absolute;" + mSide + ":0;bottom:calc(100% + 8px);width:min(210px,74vw);text-align:left;line-height:1.35;background:rgba(22,13,18,.92);")
+         .append("border:2px solid rgba(255,255,255,.92);color:#fff;border-radius:16px;padding:9px 12px;font-size:13px;")
+         .append("box-shadow:0 0 12px rgba(255,255,255,.55),0 0 4px #fff,0 3px 10px #000a}")
+         .append(".heart{position:absolute;" + mSide + ":30px;bottom:66px;color:#ff5c7c;pointer-events:none;font-size:20px;animation:fh .8s forwards}")
+         .append("@keyframes fh{to{transform:translateY(-70px) scale(1.6);opacity:0}}")
+         .append("@media(prefers-reduced-motion:reduce){#mwrap,#mascot{animation:none}}")
+         .append("</style></head><body>")
+         .append("<div class='logo'>📖 Manga<b>Thai</b></div>")
+         .append("<div class='tag'>โลกแห่งมังงะที่เข้าใจคุณ ♥</div>");
+
+        // สถิติจริงของผู้ใช้
+        h.append("<div class='card stats' id='stats'>")
+         .append("<div class='stat'><div class='n'>").append(Library.all(prefs).length()).append("</div><div class='l'>เรื่องในคลัง</div></div>")
+         .append("<div class='stat'><div class='n'>").append(prefs.getInt("chaptersTotal", 0)).append("</div><div class='l'>ตอนที่อ่าน</div></div>")
+         .append("<div class='stat'><div class='n'>").append(prefs.getInt("imgTotal", 0)).append("</div><div class='l'>แปลสะสม (ภาพ)</div></div>")
+         .append("</div>");
+
+        // ปุ่มลัดฟีเจอร์ (เฉพาะที่ใช้งานได้จริง)
+        h.append("<div class='card feat'>")
+         .append("<a href='mtt://aisettings'><span class='i'>🤖</span>ตั้งค่า AI</a>")
+         .append("<a href='#stats'><span class='i'>📊</span>สถิติการอ่าน</a>")
+         .append("<a href='mtt://backup'><span class='i'>💾</span>สำรองข้อมูล</a>")
+         .append("<a href='mtt://restore'><span class='i'>♻️</span>กู้คืน</a>");
+        if (webAppUrl() != null) h.append("<a href='mtt://webapp'><span class='i'>🌐</span>เว็บแอป</a>");
+        if (Sync.configured(prefs)) h.append("<a href='mtt://sync'><span class='i'>🔄</span>ซิงค์</a>");
+        h.append("</div>");
 
         JSONArray hist = history();
         if (hist.length() > 0) {
@@ -1317,9 +1839,42 @@ public class MainActivity extends Activity implements Engine.Callback {
             for (int i = 0; i < hist.length() && i < 10; i++) {
                 JSONObject o = hist.optJSONObject(i);
                 if (o == null) continue;
-                h.append("<div class='bm'><a href=\"").append(esc(o.optString("u"))).append("\">").append(esc(o.optString("t")))
-                 .append("<small>").append(esc(ago(o.optLong("at")))).append(" · ").append(esc(o.optString("k"))).append("</small></a>")
-                 .append("<a class='del' href=\"mtt://forget?k=").append(esc(Uri.encode(o.optString("k")))).append("\">ลบ</a></div>");
+                String pu = o.optString("u");
+                double fr = 0;
+                try { fr = Double.parseDouble(prefs.getString("prog:" + pu, "0")); } catch (Exception ignored) { }
+                h.append("<div class='card bm'><div style='flex:1;overflow:hidden'><a href=\"").append(esc(pu)).append("\" style='text-decoration:none;color:#f3e3e8;font-weight:600'>")
+                 .append(esc(o.optString("t")))
+                 .append("<small>").append(esc(ago(o.optLong("at"))));
+                if (fr >= 0.03 && fr < 0.97) h.append(" · <span class='pct'>อ่านค้าง ").append((int) Math.round(fr * 100)).append("%</span>");
+                h.append("</small>");
+                if (fr >= 0.03 && fr < 0.97) h.append("<div class='prog'><i style='width:").append((int) Math.round(fr * 100)).append("%'></i></div>");
+                h.append("</a></div><a class='del' href=\"mtt://forget?k=").append(esc(Uri.encode(o.optString("k")))).append("\">✕</a></div>");
+            }
+        }
+
+        // 📚 คลังของฉัน
+        java.util.List<JSONObject> lib = Library.list(prefs, libFilter);
+        if (Library.all(prefs).length() > 0) {
+            h.append("<h3>📚 คลังของฉัน</h3><div class='chips'>");
+            String[] fc = {"", "reading", "fav", "hold", "finished"};
+            String[] fn = {"ทั้งหมด", "กำลังอ่าน", "โปรด", "พักไว้", "อ่านจบ"};
+            for (int i = 0; i < fc.length; i++) {
+                boolean on = fc[i].equals(libFilter == null ? "" : libFilter);
+                h.append("<a class='chip").append(on ? " on" : "").append("' href=\"mtt://lib?f=").append(fc[i]).append("\">").append(fn[i]).append("</a>");
+            }
+            h.append("</div>");
+            for (JSONObject o : lib) {
+                String ku = Uri.encode(o.optString("k"));
+                h.append("<div class='card bm'><div style='flex:1;overflow:hidden'><a href=\"").append(esc(o.optString("u"))).append("\" style='font-weight:600;color:#f3e3e8;text-decoration:none'>")
+                 .append(esc(o.optString("t"))).append("<span class='st'>").append(Library.label(o.optString("status"))).append("</span></a>")
+                 .append("<div class='acts'>");
+                String[] ss = {"reading", "fav", "hold", "finished"};
+                String[] sl = {"กำลังอ่าน", "โปรด", "พักไว้", "อ่านจบ"};
+                for (int i = 0; i < ss.length; i++) {
+                    if (ss[i].equals(o.optString("status"))) continue;
+                    h.append("<a href=\"mtt://libset?k=").append(esc(ku)).append("&s=").append(ss[i]).append("\">").append(sl[i]).append("</a>");
+                }
+                h.append("<a class='d' href=\"mtt://libdel?k=").append(esc(ku)).append("\">ลบ</a></div></div></div>");
             }
         }
 
@@ -1327,47 +1882,58 @@ public class MainActivity extends Activity implements Engine.Callback {
         if (!offl.isEmpty()) {
             h.append("<h3>💾 อ่านออฟไลน์</h3>");
             for (JSONObject o : offl) {
-                h.append("<div class='bm'><a href=\"mtt://offline?id=").append(esc(o.optString("id"))).append("\">")
+                h.append("<div class='card bm'><a href=\"mtt://offline?id=").append(esc(o.optString("id"))).append("\" style='text-decoration:none;color:#f3e3e8'>")
                  .append(esc(o.optString("title", "ไม่มีชื่อ")))
                  .append("<small>").append(o.optInt("n")).append(" ภาพ · ").append(o.optDouble("mb")).append(" MB · ")
                  .append(esc(ago(o.optLong("at")))).append("</small></a>")
-                 .append("<a class='del' href=\"mtt://deloffline?id=").append(esc(o.optString("id"))).append("\">ลบ</a></div>");
+                 .append("<a class='del' href=\"mtt://deloffline?id=").append(esc(o.optString("id"))).append("\">✕</a></div>");
             }
         }
 
         JSONArray b = bookmarks();
         if (b.length() > 0) {
-            h.append("<h3>เว็บที่บันทึกไว้</h3>");
+            h.append("<h3>☆ เว็บที่บันทึกไว้</h3>");
             for (int i = b.length() - 1; i >= 0; i--) {
                 JSONObject o = b.optJSONObject(i);
-                String u = o.optString("u"), t = o.optString("t");
-                h.append("<div class='bm'><a href=\"").append(esc(u)).append("\">").append(esc(t))
-                 .append("<small>").append(esc(u)).append("</small></a>")
-                 .append("<a class='del' href=\"mtt://remove?u=").append(esc(Uri.encode(u))).append("\">ลบ</a></div>");
+                String u2 = o.optString("u"), t = o.optString("t");
+                h.append("<div class='card bm'><a href=\"").append(esc(u2)).append("\" style='text-decoration:none;color:#f3e3e8'>").append(esc(t))
+                 .append("<small>").append(esc(u2)).append("</small></a>")
+                 .append("<a class='del' href=\"mtt://remove?u=").append(esc(Uri.encode(u2))).append("\">✕</a></div>");
             }
         }
-        h.append("<div class='tip'><b>วิธีใช้</b><ul>")
-         .append("<li><b>⚡ แปลทั้งตอน</b>: กดครั้งเดียว แปลทุกภาพในตอนนั้น ตัวอักษรเดิมถูกระบายทับแล้วใส่ภาษาไทยแทน</li>")
-         .append("<li><b>📖 โหมดอ่าน</b>: ดึงภาพทั้งตอนมาเรียง เลื่อนยาวแนวตั้ง หรือปัดซ้าย-ขวาทีละหน้า มีปุ่มตอนถัดไปท้ายตอน</li>")
-         .append("<li>ในโหมดอ่าน: แปลตอนถัดไปเตรียมไว้ให้เมื่ออ่านเกินครึ่ง · ปุ่มเสียงใช้เลื่อนหน้า · จอไม่ดับเอง</li>")
-         .append("<li>ในโหมดอ่าน: ปุ่ม ▶ เลื่อนอัตโนมัติ (กด − + ปรับความเร็ว) · ปุ่ม 💾 เก็บตอนนี้ไว้อ่านออฟไลน์</li>")
-         .append("<li><b>กดค้าง</b>ที่กล่องคำแปล เพื่อแก้คำแปลเอง หรือเพิ่มชื่อตัวละครเข้ารายชื่อคำเฉพาะ</li>")
-         .append("<li>แปลไปแล้วจะจำไว้ในเครื่อง เปิดตอนเดิมซ้ำไม่ต้องแปลใหม่ ไม่เสียโควต้า</li>")
-         .append("<li><b>แปลอัตโนมัติ</b> (สีน้ำเงิน = เปิด): แปลเองเมื่อเลื่อนถึงภาพ</li>")
-         .append("<li><b>แตะเพื่อแปล</b>: แตะภาพไหน แปลภาพนั้น</li>")
-         .append("<li>ภาพที่กำลังแปลจะมีกรอบประสีส้ม</li>")
-         .append("<li>แตะกล่องคำแปล เพื่อดูข้อความต้นฉบับ และ AI คิดว่าใครพูดกับใคร</li>")
-         .append("<li>กด ☆ เพื่อบันทึกเว็บไว้เปิดจากหน้านี้</li>")
-         .append("<li><b>AI ⚙</b>: ใส่คีย์ AI (Gemini, ChatGPT, Claude, Grok, OpenRouter ฯลฯ) ให้ AI ดูภาพแล้วแปลให้เข้ากับแนวเรื่อง</li>")
-         .append("<li><b>แนว: จีนกำลังภายใน (บังคับ)</b>: ใช้ ข้า เจ้า ท่าน ศิษย์พี่ ห้าม ครับ/ค่ะ/คุณ</li>")
-         .append("<li>แชร์ลิงก์จากแอปอื่นมาที่แอปนี้ เพื่อเปิดได้เลย</li>")
+
+        h.append("<div class='card tip'><b>วิธีใช้</b><ul>")
+         .append("<li>พิมพ์ชื่อเว็บการ์ตูนด้านบน เข้าตอนที่อ่าน แล้วกด <b>⚡ แปลทั้งตอน</b> หรือ <b>📖 โหมดอ่าน</b></li>")
+         .append("<li>ในโหมดอ่านมี ▶ เลื่อนอัตโนมัติ · 🔊 อ่านออกเสียง · 💾 เก็บไว้อ่านออฟไลน์</li>")
+         .append("<li><b>กดค้าง</b>ที่กล่องคำแปล เพื่อแก้คำแปลเอง หรือเพิ่มชื่อตัวละคร</li>")
+         .append("<li><b>AI ⚙</b>: ใส่คีย์ AI เลือกแนวเรื่อง และเปิด 🔒 บังคับสำนวนได้</li>")
          .append("</ul></div>")
-         .append("<p style='text-align:center;color:#888;font-size:13px;margin-top:18px'>MangaThai รุ่น ").append(BuildConfig.BUILD_NO)
-         .append(" · <a href='mtt://update'>เช็กอัปเดต</a>");
-        if (webAppUrl() != null) h.append(" · <a href='mtt://webapp'>เปิดเว็บแอป</a>");
-        if (Sync.configured(prefs)) h.append(" · <a href='mtt://sync'>ซิงก์ตอนนี้</a>");
-        h.append("<br>").append(esc(usageText()));
-        h.append("<br>จัดทำโดย Suphason.w</p></body></html>");
+         .append("<div class='foot'>MangaThai รุ่น ").append(BuildConfig.BUILD_NO)
+         .append(" · <a href='mtt://update'>เช็กอัปเดต</a><br>").append(esc(usageText()))
+         .append("<br>จัดทำโดย Suphason.w</div>");
+
+        if (mascot) {
+            h.append("<div id='mwrap'><div id='mclose'>\u2715</div><div id='bubble'></div><img id='mascot' alt=''></div>")
+             .append("<script>(function(){var A=window.MTTAndroid;if(!A||!A.getSticker)return;")
+             .append("var M={welcome:[1,7,27],idle:[11,16,19],sleep:[9,22,40]};")
+             .append("var msg=['\u0e2d\u0e48\u0e32\u0e19\u0e2a\u0e19\u0e38\u0e01\u0e19\u0e30\u0e04\u0e30 \u2665','\u0e27\u0e31\u0e19\u0e19\u0e35\u0e49\u0e2d\u0e48\u0e32\u0e19\u0e2d\u0e30\u0e44\u0e23\u0e14\u0e35\u0e19\u0e49\u0e32~','\u0e21\u0e35\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07\u0e43\u0e2b\u0e21\u0e48\u0e21\u0e32\u0e2d\u0e48\u0e32\u0e19\u0e01\u0e31\u0e19\u0e40\u0e16\u0e2d\u0e30!','\u0e2a\u0e39\u0e49\u0e46 \u0e19\u0e30\u0e04\u0e30 \u2665','\u0e41\u0e1b\u0e25\u0e43\u0e2b\u0e49\u0e40\u0e1e\u0e25\u0e34\u0e19\u0e46 \u0e40\u0e25\u0e22\u0e04\u0e48\u0e30'];")
+             .append("var img=document.getElementById('mascot'),bub=document.getElementById('bubble'),wrap=document.getElementById('mwrap'),cl=document.getElementById('mclose');")
+             .append("function pk(a){return a[Math.floor(Math.random()*a.length)]}")
+             .append("function show(n){var d=A.getSticker(n);if(d)img.src=d}")
+             // หุบตัวเล็กไปมุมจอ ไม่ให้บังข้อความ
+             .append("function tuck(){img.classList.add('tuck');bub.style.display='none';cl.style.display='none'}")
+             .append("function wake(st,t){img.classList.remove('tuck');show(pk(M[st]||M.idle));if(t){bub.textContent=t;bub.style.display='block'}else bub.style.display='none';cl.style.display='block'}")
+             .append("wake('welcome','\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e48\u0e30! \u0e21\u0e35\u0e2d\u0e30\u0e44\u0e23\u0e43\u0e2b\u0e49\u0e0a\u0e48\u0e27\u0e22\u0e44\u0e2b\u0e21\u0e04\u0e30 \u2665');")
+             .append("var tuckT=setTimeout(tuck,5000),sleepT;")
+             .append("function rs(){clearTimeout(sleepT);sleepT=setTimeout(function(){show(pk(M.sleep));tuck()},60000)}rs();")
+             .append("img.addEventListener('click',function(){clearTimeout(tuckT);var tk=img.classList.contains('tuck');wake('idle',tk?null:pk(msg));if(tk)wake('idle','\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e48\u0e30 \u2665');")
+             .append("img.classList.remove('bo');void img.offsetWidth;img.classList.add('bo');")
+             .append("var p=document.createElement('span');p.className='heart';p.textContent='\u2665';wrap.appendChild(p);setTimeout(function(){p.remove()},800);")
+             .append("rs();tuckT=setTimeout(tuck,4000)});")
+             .append("cl.addEventListener('click',function(e){e.stopPropagation();wrap.style.display='none'});")
+             .append("})();</script>");
+        }
+        h.append("</body></html>");
         web.loadDataWithBaseURL(null, h.toString(), "text/html", "UTF-8", null);
         urlBar.setText("");
     }
@@ -1453,7 +2019,9 @@ public class MainActivity extends Activity implements Engine.Callback {
             if (!today.equals(u.optString("d"))) { u = new JSONObject(); u.put("d", today); }
             u.put(what, u.optInt(what, 0) + 1);
         } catch (Exception ignored) { }
-        prefs.edit().putString("usage", u.toString()).apply();
+        SharedPreferences.Editor ed = prefs.edit().putString("usage", u.toString());
+        if ("img".equals(what)) ed.putInt("imgTotal", prefs.getInt("imgTotal", 0) + 1);   // แปลสะสมตลอดกาล
+        ed.apply();
     }
 
     /** สรุปการใช้งานวันนี้ */
@@ -1541,6 +2109,7 @@ public class MainActivity extends Activity implements Engine.Callback {
                     getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } else {
                     getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    stopSpeak();
                 }
                 setBars(!readerOpen);
                 if (readerOpen) showStatus("แตะกลางจอ = แสดง/ซ่อนเมนู · ปุ่มเสียง = เลื่อนหน้า · ย้อนกลับ = ออก");
@@ -1557,6 +2126,47 @@ public class MainActivity extends Activity implements Engine.Callback {
         @JavascriptInterface
         public void editLine(String src, int idx, String s, String t, String who) {
             ui.post(() -> showEditLine(src, idx, s, t, who));
+        }
+
+        /** ตำแหน่งที่อ่านค้างไว้ของตอนนี้ (0..1) ให้หน้าเว็บเลื่อนกลับไปจุดเดิม */
+        @JavascriptInterface
+        public String getProgress(String url) {
+            if (url == null || !url.startsWith("http")) return "0";
+            return prefs.getString("prog:" + url, "0");
+        }
+
+        /** บันทึกตำแหน่งที่อ่านถึง */
+        @JavascriptInterface
+        public void saveProgress(String url, double frac) {
+            if (url == null || !url.startsWith("http") || frac < 0 || frac > 1) return;
+            prefs.edit().putString("prog:" + url, String.valueOf(Math.round(frac * 1000) / 1000.0)).apply();
+            Library.setProgress(prefs, Ai.seriesKey(url), url, frac);
+        }
+
+        /** รูปมาสคอตหมายเลข n (1-40) เป็น data URI ใช้ได้ทั้งหน้าโฮมและในหน้าเว็บ */
+        @JavascriptInterface
+        public String getSticker(int n) {
+            if (n < 1 || n > 40) return "";
+            try (InputStream in = getAssets().open(String.format(java.util.Locale.US, "mascot/sticker_%02d.png", n))) {
+                ByteArrayOutputStream o = new ByteArrayOutputStream();
+                byte[] b = new byte[8192];
+                int r;
+                while ((r = in.read(b)) != -1) o.write(b, 0, r);
+                return "data:image/png;base64," + android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** อ่านออกเสียงคำแปลในตอนนี้ (รับข้อความเรียงตามลำดับการอ่าน) */
+        @JavascriptInterface
+        public void speak(String jsonLines) {
+            ui.post(() -> startSpeak(jsonLines));
+        }
+
+        @JavascriptInterface
+        public void stopSpeak() {
+            ui.post(() -> MainActivity.this.stopSpeak());
         }
 
         /** เก็บตอนนี้ไว้อ่านออฟไลน์ */
