@@ -709,12 +709,25 @@
     }, wait);
   }
 
-  // เดาเพศผู้พูดจากโน้ต "ใครพูด" ของ AI (m=ชาย f=หญิง n=บรรยาย/เสียงประกอบ)
-  function speakerGender(who) {
+  // เดาเพศผู้พูด (m=ชาย f=หญิง n=บรรยาย/เสียงประกอบ) จากโน้ต "ใครพูด" ของ AI + คำลงท้ายในประโยค
+  function speakerGender(who, text) {
     who = (who || '').split('→')[0];     // เอาเฉพาะผู้พูด ไม่เอาผู้ฟัง
-    if (/บรรยาย|เสียงประกอบ|ป้าย|ข้อความ/.test(who)) return 'n';
-    if (/หญิง|ผู้หญิง|สาว|นาง|แม่|เธอ|ยัย|ฮูหยิน|องค์หญิง|ท่านหญิง/.test(who)) return 'f';
-    if (/ชาย|ผู้ชาย|หนุ่ม|นาย|พ่อ|ท่าน|ศิษย์พี่|องค์ชาย|เฮีย|ลุง/.test(who)) return 'm';
+    // 1) ป้ายเพศที่ AI ใส่ในวงเล็บ ชัดเจนสุด เช่น ศิษย์พี่(ชาย)
+    var tag = who.match(/\(([^)]*)\)/);
+    if (tag) {
+      if (/หญิง|ญ|ผู้หญิง/.test(tag[1])) return 'f';
+      if (/ชาย|ช|ผู้ชาย/.test(tag[1])) return 'm';
+      if (/บรรยาย|เสียง|บ/.test(tag[1])) return 'n';
+    }
+    // 2) บรรยาย/เสียงประกอบ
+    if (/บรรยาย|เสียงประกอบ|ป้าย|ข้อความ|ความคิด|narration|sfx/i.test(who)) return 'n';
+    // 3) คีย์เวิร์ดในชื่อผู้พูด
+    if (/หญิง|ผู้หญิง|สาว|นาง|แม่|เธอ|ยัย|ป้า|ย่า|ยาย|มารดา|ฮูหยิน|องค์หญิง|ท่านหญิง|คุณหนู|เด็กหญิง|น้องสาว|พี่สาว|ราชินี|นางสนม/.test(who)) return 'f';
+    if (/ชาย|ผู้ชาย|หนุ่ม|นาย|พ่อ|บิดา|ปู่|ตา|ท่าน|ศิษย์พี่|ศิษย์น้อง|องค์ชาย|ไท่จื่อ|อ๋อง|ฮ่องเต้|เฮีย|ลุง|เด็กชาย|น้องชาย|พี่ชาย|ราชา|นายท่าน/.test(who)) return 'm';
+    // 4) คำลงท้าย/สรรพนามในประโยค (สัญญาณเพศที่แรง)
+    text = text || '';
+    if (/ขอรับ|กระผม|ข้าน้อยขอ|ครับ/.test(text)) return 'm';
+    if (/เจ้าค่ะ|เจ้าคะ|เพคะ|ดิฉัน|หนูขอ|ค่ะ|คะ/.test(text)) return 'f';
     return 'f';
   }
 
@@ -736,7 +749,8 @@
     var sp = box.querySelector('.mtt-speak');
     if (sp) sp.textContent = '⏹';
     A.speak(JSON.stringify(els.map(function (e) {
-      return { t: (e.firstChild && e.firstChild.textContent) || e.textContent, g: speakerGender(e.__who) };
+      var tx = (e.firstChild && e.firstChild.textContent) || e.textContent;
+      return { t: tx, g: speakerGender(e.__who, tx) };
     })));
     A.setStatus('กำลังอ่านออกเสียง แตะ ⏹ เพื่อหยุด');
   }
@@ -893,6 +907,20 @@
     isReading: function () { return !!R.root; }
   };
   window.__mtt = api;
+
+  // อ่านข้อความไทยที่มีอยู่แล้วในหน้า (นิยาย/การ์ตูนไทย) โดยไม่ต้องแปล — ใช้ช่องทางเสียงเดิม
+  window.__mttReadThai = function () {
+    if (!A || !A.speak) return;
+    var root = R.root || document.querySelector('article,main,.entry-content,.article-content,.chapter-content,.reading-content,.post-content,#content,.content') || document.body;
+    var txt = (root.innerText || '').replace(/ /g, ' ');
+    var paras = txt.split(/\n+/).map(function (s) { return s.trim(); })
+      .filter(function (s) { return s.length > 1 && (s.match(/[฀-๿]/g) || []).length >= 2; });
+    if (!paras.length) { if (A.setStatus) A.setStatus('ไม่พบข้อความไทยในหน้านี้'); return; }
+    var arr = paras.slice(0, 500).map(function (s) { return { t: s, g: 'n' }; });
+    A.speak(JSON.stringify(arr));
+  };
+  window.__mttStopThai = function () { if (A && A.stopSpeak) A.stopSpeak(); };
+
   if (cfg.auto) setTimeout(function () { api.translateVisible(true); }, 500);
 
   // มาจากปุ่ม "ตอนถัดไป" ในโหมดอ่าน → เปิดโหมดอ่านต่อให้เอง (รอภาพโหลดสักครู่)

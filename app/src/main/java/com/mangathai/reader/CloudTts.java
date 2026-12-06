@@ -22,8 +22,8 @@ final class CloudTts {
 
     private CloudTts() { }
 
-    static final String[] SOURCES = {"device", "openai", "gcloud"};
-    static final String[] SOURCE_NAMES = {"เสียงในเครื่อง (ฟรี)", "เสียงคลาวด์ OpenAI", "เสียงคลาวด์ Google Cloud (มีเสียงไทย)"};
+    static final String[] SOURCES = {"device", "gemini", "openai", "gcloud"};
+    static final String[] SOURCE_NAMES = {"เสียงในเครื่อง (ฟรี)", "เสียง Gemini (อารมณ์ + แยกตัวละคร)", "เสียงคลาวด์ OpenAI", "เสียงคลาวด์ Google Cloud (มีเสียงไทย)"};
 
     static String sourceName(String s) {
         for (int i = 0; i < SOURCES.length; i++) if (SOURCES[i].equals(s)) return SOURCE_NAMES[i];
@@ -31,16 +31,80 @@ final class CloudTts {
     }
 
     static String keyHint(String source) {
+        if ("gemini".equals(source)) return "เว้นว่าง = ใช้คีย์ Gemini ที่ตั้งไว้ในช่องแปล (โควตาฟรีของ Google AI Studio)";
         if ("openai".equals(source)) return "คีย์ OpenAI (เว้นว่าง = ใช้คีย์ OpenAI ที่ตั้งไว้ในช่องแปล)";
         if ("gcloud".equals(source)) return "คีย์ Google Cloud (เปิด Cloud Text-to-Speech API ก่อน) https://console.cloud.google.com";
         return "";
     }
 
-    /** คืนไฟล์เสียง MP3 ของข้อความหนึ่งบรรทัด */
+    /** คืนไฟล์เสียง (MP3 หรือ WAV) ของข้อความหนึ่งบรรทัด */
     static byte[] synth(String source, String key, String text, char gender, String userAgent) throws IOException {
         if (text == null || text.trim().isEmpty()) return null;
+        if ("gemini".equals(source)) return gemini(key, text, gender, userAgent);
         if ("gcloud".equals(source)) return gcloud(key, text, gender, userAgent);
         return openai(source, key, text, gender, userAgent);
+    }
+
+    /** Gemini TTS: ควบคุมอารมณ์ด้วย prompt + เลือกเสียงตามตัวละคร คืน WAV (จาก PCM 16-bit 24kHz) */
+    private static byte[] gemini(String key, String text, char gender, String ua) throws IOException {
+        if (key == null || key.trim().isEmpty()) throw new IOException("ยังไม่ได้ใส่คีย์ Gemini สำหรับเสียง");
+        String voice = gender == 'm' ? "Charon" : gender == 'n' ? "Zephyr" : "Kore";
+        String style = gender == 'n'
+                ? "อ่านแบบผู้บรรยายนิยาย น้ำเสียงนุ่มนวลชวนติดตาม: "
+                : "อ่านเป็นบทพูดของตัวละคร ใส่อารมณ์ให้เข้ากับประโยค: ";
+        try {
+            JSONObject part = new JSONObject().put("text", style + text);
+            JSONObject content = new JSONObject().put("parts", new org.json.JSONArray().put(part));
+            JSONObject voiceCfg = new JSONObject().put("prebuiltVoiceConfig", new JSONObject().put("voiceName", voice));
+            JSONObject speechCfg = new JSONObject().put("voiceConfig", voiceCfg);
+            JSONObject gen = new JSONObject()
+                    .put("responseModalities", new org.json.JSONArray().put("AUDIO"))
+                    .put("speechConfig", speechCfg);
+            JSONObject body = new JSONObject()
+                    .put("contents", new org.json.JSONArray().put(content))
+                    .put("generationConfig", gen);
+            HttpURLConnection c = open("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + key.trim(), ua);
+            byte[] resp = send(c, body.toString());
+            String s = new String(resp, StandardCharsets.UTF_8);
+            if (c.getResponseCode() != 200) throw new IOException(err("Gemini", c.getResponseCode(), s));
+            JSONObject root = new JSONObject(s);
+            String audio = root.getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+                    .getJSONObject("inlineData").optString("data", "");
+            if (audio.isEmpty()) throw new IOException("Gemini ไม่ส่งเสียงกลับมา");
+            return wav(Base64.decode(audio, Base64.DEFAULT), 24000);
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("เสียง Gemini ผิดพลาด");
+        }
+    }
+
+    /** ห่อ PCM 16-bit mono เป็นไฟล์ WAV */
+    private static byte[] wav(byte[] pcm, int rate) {
+        int dataLen = pcm.length, ch = 1, bits = 16;
+        int byteRate = rate * ch * bits / 8;
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(44 + dataLen);
+        try {
+            o.write(new byte[]{'R', 'I', 'F', 'F'});
+            le(o, 36 + dataLen, 4);
+            o.write(new byte[]{'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+            le(o, 16, 4);
+            le(o, 1, 2);
+            le(o, ch, 2);
+            le(o, rate, 4);
+            le(o, byteRate, 4);
+            le(o, ch * bits / 8, 2);
+            le(o, bits, 2);
+            o.write(new byte[]{'d', 'a', 't', 'a'});
+            le(o, dataLen, 4);
+            o.write(pcm);
+        } catch (IOException ignored) { }
+        return o.toByteArray();
+    }
+
+    private static void le(java.io.ByteArrayOutputStream o, int v, int n) {
+        for (int i = 0; i < n; i++) o.write((v >> (8 * i)) & 0xFF);
     }
 
     private static byte[] openai(String source, String key, String text, char gender, String ua) throws IOException {

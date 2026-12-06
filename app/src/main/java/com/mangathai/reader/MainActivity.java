@@ -75,6 +75,7 @@ public class MainActivity extends Activity implements Engine.Callback {
     private ProgressBar progress;
     private Button btnStar, btnAuto, btnTap, btnHide, btnRead, btnAiMain;
     private View row1View, row2View;
+    private boolean thaiReading;
     private boolean readerOpen, barsHidden;
     private String watchUrl;
     private String libFilter = "";
@@ -276,6 +277,7 @@ public class MainActivity extends Activity implements Engine.Callback {
     private void startCloudSpeak(String source) {
         String key = prefs.getString("ttsKey", "").trim();
         if (key.isEmpty() && "openai".equals(source)) key = prefs.getString("key:openai", "").trim();
+        if (key.isEmpty() && "gemini".equals(source)) key = prefs.getString("key:gemini", "").trim();
         if (key.isEmpty()) {
             showStatus("ใส่คีย์เสียงคลาวด์ก่อน (AI ⚙ → แหล่งเสียงอ่าน)");
             js("window.__mtt&&__mtt.speakEnded()");
@@ -564,6 +566,19 @@ public class MainActivity extends Activity implements Engine.Callback {
         Button story = smallButton("📝 เรื่องนี้");
         story.setOnClickListener(v -> openStoryPanel());
         row2.addView(story);
+
+        Button readTh = smallButton("🔊 ไทย");
+        readTh.setOnClickListener(v -> {
+            thaiReading = !thaiReading;
+            setOn(readTh, thaiReading);
+            if (thaiReading) {
+                js("window.__mttReadThai&&__mttReadThai()");
+                showStatus("อ่านข้อความไทยในหน้านี้ (ไม่ต้องแปล) — ใช้เสียงตามที่ตั้งค่าไว้");
+            } else {
+                js("window.__mttStopThai&&__mttStopThai()");
+            }
+        });
+        row2.addView(readTh);
 
         btnAuto = smallButton("แปลอัตโนมัติ");
         setOn(btnAuto, auto);
