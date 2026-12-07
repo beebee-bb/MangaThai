@@ -28,6 +28,10 @@
   .keyrow .n { color: #ff2858; font-weight: 700; text-align: center; }
   .keyrow input, .keyrow select { padding: 6px 7px; font-size: 12px; min-width: 0; }
   .keyrow button { padding: 5px 0; border-radius: 8px; border: 1px solid #94445a; background: #1b1019; color: #ffb3c1; font-size: 13px; cursor: pointer; }
+  .rules summary { cursor: pointer; margin: 8px 0 2px; color: #ffc0ca; }
+  .rules textarea { min-height: 54px; }
+  .usage { margin-top: 10px; font-size: 11px; color: #b89aa3; line-height: 1.5; }
+  .usage b { color: #ffc0ca; }
   .keyrow .kmodel { grid-column: 2 / -1; font-size: 11px; }
   .keyrow .tag { grid-column: 2 / -1; font-size: 11px; color: #c99ba8; margin: -1px 0 2px; }
   .keyrow .tag.ok { color: #7fe3a0; } .keyrow .tag.bad { color: #ffb36b; }
@@ -67,13 +71,28 @@
     <label>บันทึกเรื่อง/ตัวละคร (ช่วยให้แปลต่อเนื่อง) — ไม่บังคับ</label>
     <textarea id="notes" placeholder="เช่น พระเอกชื่อ... เรียกตัวเองว่าข้า"></textarea>
 
+    <details class="rules">
+      <summary>กติกาคำ (ไม่บังคับ)</summary>
+      <label>คำศัพท์เฉพาะ — บรรทัดละคำ รูปแบบ ต้นฉบับ=ไทย</label>
+      <textarea id="gloss" placeholder="Lin Feng=หลินเฟิง&#10;Sect Master=เจ้าสำนัก"></textarea>
+      <label>คำห้ามใช้ — คั่นด้วยเว้นวรรค (เว้นว่าง = ตามแนวเรื่องที่เลือก) ใช้เมื่อเปิด "บังคับสำนวนเข้ม"</label>
+      <textarea id="banned" placeholder="ครับ ค่ะ คะ"></textarea>
+      <label>คำแทน — บรรทัดละคู่ รูปแบบ คำเดิม=คำใหม่ (เว้นว่าง = ตามแนวเรื่อง)</label>
+      <textarea id="replace" placeholder="ครับ=ขอรับ&#10;ค่ะ=เจ้าค่ะ"></textarea>
+    </details>
+
     <div class="btns">
       <button id="go">แปลหน้านี้</button>
       <button id="save">บันทึก</button>
     </div>
+
+    <div id="usage" class="usage"></div>
   </div>
 
+  <script src="catalog.js"></script>
+  <script src="aicall.js"></script>
   <script src="engine.js"></script>
+  <script src="pricing.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

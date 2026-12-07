@@ -14,7 +14,10 @@ FONT_OPTS.forEach(function (f) { opt($('font'), f[0], f[1]); });
 
 var store = {}, keys = [];
 
-chrome.storage.local.get(null, function (s) {
+// อ่านเฉพาะค่าตั้งค่า (ไม่ดึงแคชผลแปลและสถิติมาด้วย) และตอนบันทึกก็เขียนเฉพาะค่าเหล่านี้ ไม่เขียนทับตัวนับการใช้
+var SETTING_KEYS = ['keys', 'provider', 'failover', 'genre', 'strict', 'sfx', 'fab', 'style', 'font', 'auto', 'notes', 'gloss', 'banned', 'replace']
+  .concat(PROVIDERS.map(function (p) { return 'key_' + p.id; }), PROVIDERS.map(function (p) { return 'model_' + p.id; }), PROVIDERS.map(function (p) { return 'base_' + p.id; }));
+chrome.storage.local.get(SETTING_KEYS, function (s) {
   store = s || {};
   $('genre').value = s.genre || 'auto';
   $('style').value = s.style || 'natural';
@@ -25,6 +28,10 @@ chrome.storage.local.get(null, function (s) {
   $('auto').checked = !!s.auto;
   $('fab').checked = s.fab !== false;
   $('notes').value = s.notes || '';
+  $('gloss').value = s.gloss || '';
+  $('banned').value = s.banned || '';
+  $('replace').value = s.replace || '';
+  if (s.gloss || s.banned || s.replace) $('gloss').closest('details').open = true;
   // คีย์หลายอัน (ย้ายจากรุ่นเก่าที่เก็บแยกตามค่าย)
   if (Array.isArray(s.keys)) keys = s.keys.map(function (e) { return { k: e.k || '', p: e.p || '', m: e.m || '' }; });
   else {
@@ -90,7 +97,12 @@ function save(cb) {
   store.auto = $('auto').checked;
   store.fab = $('fab').checked;
   store.notes = $('notes').value;
-  chrome.storage.local.set(store, function () {
+  store.gloss = $('gloss').value;
+  store.banned = $('banned').value;
+  store.replace = $('replace').value;
+  var out = {};
+  SETTING_KEYS.forEach(function (k) { if (store[k] !== undefined) out[k] = store[k]; });
+  chrome.storage.local.set(out, function () {
     // แจ้ง content ให้รับค่าใหม่ (ฟอนต์ ฯลฯ)
     chrome.tabs.query({ active: true, currentWindow: true }, function (t) {
       if (t[0]) try { chrome.tabs.sendMessage(t[0].id, { type: 'cfg', cfg: { font: store.font, auto: store.auto, fab: store.fab } }, function () { void chrome.runtime.lastError; }); } catch (e) {}
@@ -106,4 +118,19 @@ $('go').addEventListener('click', function () {
       window.close();
     });
   });
+});
+
+// ใช้จริงวันนี้ (โทเคนที่ค่ายรายงาน × ราคาจาก pricing.js) ประมาณที่ ฿33 ต่อ $1
+var FX = 33;
+function bahtText(usd) { var b = usd * FX; return b >= 10 ? '฿' + Math.round(b) : b >= 1 ? '฿' + b.toFixed(1) : b >= 0.1 ? '฿' + b.toFixed(2) : (b * 100).toFixed(b * 100 >= 10 ? 0 : 1) + ' สตางค์'; }
+chrome.storage.local.get('usage', function (s) {
+  var u = s.usage; if (!u) return;
+  function sum(b) { var n = 0, i = 0, o = 0, usd = 0, unk = 0; Object.keys(b || {}).forEach(function (k) { var x = b[k], p = k.indexOf('|'); var c = mtCostUsd(k.slice(0, p), k.slice(p + 1), x.i, x.o); n += x.n; i += x.i; o += x.o; usd += c.usd; if (!c.known) unk++; }); return { n: n, i: i, o: o, usd: usd, unk: unk }; }
+  var d = u.day === (function () { var t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); })() ? sum(u.today) : sum({}), a = sum(u.total);
+  if (!a.n && !u.cache) return;
+  $('usage').innerHTML = '<b>ใช้จริงวันนี้</b> ' + d.n + ' ครั้ง · โทเคนเข้า ' + d.i.toLocaleString() + ' ออก ' + d.o.toLocaleString() + ' · ประมาณ <b>' + (d.usd === 0 && d.unk ? '—' : bahtText(d.usd)) + '</b><br>' +
+    'ทั้งหมด ' + a.n + ' ครั้ง ประมาณ ' + (a.usd === 0 && a.unk ? '—' : bahtText(a.usd)) + ' (เทียบราคาเต็ม ถ้าใช้ชั้นฟรีไม่เสียเงินจริง' + (a.unk ? ' · รุ่นที่ไม่รู้ราคาไม่นับ' : '') + ')' +
+    (u.cache ? '<br>ประหยัดได้ ' + u.cache + ' ครั้ง (ใช้คำแปลที่จำไว้) · <a href="#" id="clearCache">ล้างที่จำไว้</a>' : '');
+  var cc = $('clearCache');
+  if (cc) cc.addEventListener('click', function (e) { e.preventDefault(); chrome.storage.local.get('cacheIdx', function (r) { chrome.storage.local.remove((r.cacheIdx || []).concat('cacheIdx'), function () { cc.textContent = 'ล้างแล้ว'; }); }); });
 });

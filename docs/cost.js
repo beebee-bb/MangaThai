@@ -9,15 +9,7 @@ const COST = {
   wrapOut: 30,       // โทเคนขาออกคงที่ต่อรูป (โครง JSON + โน้ตเรื่อง)
   imgs: 150, boxes: 100   // ตอนขนาดกลาง: 150 รูป มีกล่องข้อความราว 100 กล่อง
 };
-const PRICES = [
-  { name: 'Claude Sonnet 5.5', tag: 'แนะนำ', kind: 'claude', inP: 2, outP: 10 },
-  { name: 'DeepSeek V4.1 Flash', tag: 'ถูกมาก', kind: 'deepseek', inP: 0.30, outP: 1.20, est: true },   // ราคาช่วงเร่งด่วน (นอกช่วงถูกลงครึ่งหนึ่ง)
-  { name: 'Claude Haiku 5.5', tag: 'ถูก', kind: 'claude', inP: 0.10, outP: 0.50 },
-  { name: 'Grok 4.1 Fast', kind: 'grok', inP: 0.20, outP: 0.50, est: true },
-  { name: 'Gemini 3.5 Flash', kind: 'gemini', inP: 1.5, outP: 9 },
-  { name: 'Gemini 3.5 Flash-Lite', kind: 'gemini', inP: 0.30, outP: 2.5 },
-  { name: 'GPT-5.4 mini', kind: 'gpt', inP: 0.75, outP: 4.5 }
-];
+const PRICES = MT_PRICES;   // ตารางราคากลางอยู่ที่ shared/pricing.js (ซิงก์มาเป็น pricing.js)
 
 /** โทเคนของภาพ 1 รูปตามสูตรของแต่ละค่าย */
 function imageTokens(kind, w, h) {

@@ -19,6 +19,8 @@
 - **แก้คำแปลทีละช่อง** กดค้าง/ดับเบิลคลิกที่กล่องคำแปล แก้แล้วเพิ่มเป็นคำเฉพาะของเรื่องได้ เปลี่ยนฟอนต์/ขนาดแล้วระบายใหม่ทันทีโดยไม่เรียก AI
 - **นำเข้า/ส่งออก CBZ/ZIP** เปิดไฟล์ตอนจากเครื่อง และบันทึกตอนที่แปลแล้วเป็นไฟล์ CBZ
 - **คลังของฉัน + ประวัติ + สถิติ** กำลังอ่าน/โปรด/พักไว้/อ่านจบ จำตำแหน่งที่อ่านค้าง สำรอง/กู้คืนเป็นไฟล์ JSON
+- **คู่มือในแอป** (เมนูซ้าย) 5 แท็บ: วิธีขอคีย์ ลำดับคีย์ที่แนะนำ ฟรี/ประหยัด ตารางค่าใช้จ่ายต่อตอน และค่ายเสียงอ่านออกเสียง
+- **สถิติการใช้จริง** นับโทเคนเข้า/ออกที่ค่ายรายงานกลับมาจริง คิดเป็นบาทตามตารางราคา (โมเดลที่ไม่รู้ราคาแสดง "—" ไม่ใช่ 0) และแสดงคีย์ที่ถูกพักอยู่เพราะโควต้าหมด
 - **หน้าอ่านสะดวกขึ้น** แปลหน้าที่กำลังดูก่อน (คิวตามตำแหน่งจอ) เลื่อนอัตโนมัติ คีย์ลัดคีย์บอร์ด จอไม่ดับขณะอ่าน
 
 ### ฟีเจอร์รวม (แอป Android เป็นหลัก)
@@ -58,11 +60,31 @@
 ```
 app/        แอป Android (Java + WebView + ML Kit OCR)
 docs/       เว็บแอป (PWA) — เปิดผ่าน GitHub Pages
-extension/  ส่วนขยาย Chrome (MV3)
+extension/  ส่วนขยาย Chrome (MV3): มีแคชคำแปล (200 ภาพล่าสุด) ช่องกฎคำ/คำต้องห้าม/แทนคำ และสถิติการใช้จริงใน popup
+shared/     โค้ดที่เว็บแอปกับส่วนขยายใช้ร่วมกัน (catalog.js ข้อมูลตั้งต้นและค่าย, aicall.js ตัวเรียก AI, pricing.js ตารางราคา)
+tools/      sync-shared.js (คัดลอก shared/ ไปที่ docs/ และ extension/), set-signing-secrets.sh
+tests/      เทสต์: unit.js, e2e_web.py, e2e_extension.py (เบราว์เซอร์จริง + AI จำลอง)
 proxy/      Apps Script ตัวกลางดึงภาพ + ซิงก์ชีท
 design/     ภาพแบรนด์/มาสคอต/ต้นแบบหน้าจอ (อ้างอิงเท่านั้น ไม่ถูกแพ็กลงแอป)
-.github/    workflow สร้าง APK + ปล่อย Release อัตโนมัติ
+.github/    workflow สร้าง APK + ปล่อย Release (build.yml) และรันเทสต์ (test.yml)
 ```
+
+### แก้โค้ดที่ใช้ร่วมกัน (สำคัญ)
+ไฟล์ `catalog.js`, `aicall.js`, `pricing.js` มีต้นฉบับเดียวอยู่ใน `shared/` ส่วนใน `docs/` และ `extension/` เป็นสำเนา **ห้ามแก้สำเนาโดยตรง**:
+```
+# แก้ shared/*.js แล้วรัน
+node tools/sync-shared.js          # คัดลอกไปทั้งสองที่
+node tools/sync-shared.js --check  # ตรวจว่าตรงกัน (CI ใช้ตัวนี้)
+```
+
+### รันเทสต์
+```
+node tests/unit.js
+pip install playwright && playwright install chromium
+python tests/e2e_web.py
+python tests/e2e_extension.py
+```
+ตั้ง `CHROME_BIN=/path/to/chrome` ได้ถ้าต้องการใช้ Chrome ตัวอื่น (Chrome ปกติรุ่นใหม่ไม่ยอมโหลดส่วนขยายด้วย `--load-extension` ให้ใช้ Chromium ของ Playwright หรือ Chrome for Testing)
 
 ## ขั้นที่ 1: เอาขึ้น GitHub (ทำครั้งเดียว)
 1. สร้าง repository ชื่อ `MangaThai` (ต้องเป็น **Public** ลิงก์ดาวน์โหลดและการเช็กอัปเดตในแอปจึงจะใช้ได้)
@@ -81,6 +103,10 @@ design/     ภาพแบรนด์/มาสคอต/ต้นแบบห
 1. สร้างกุญแจใหม่ `keytool -genkeypair -v -keystore release.jks -alias mangathai -keyalg RSA -keysize 2048 -validity 10000`
 2. เก็บใน **Settings → Secrets and variables → Actions**: `MT_KEYSTORE_BASE64` (ผลของ `base64 -w0 release.jks`), `MT_STORE_PASSWORD`, `MT_KEY_ALIAS`, `MT_KEY_PASSWORD` (workflow อ่านค่าเหล่านี้อัตโนมัติ)
 3. ลบ `app/mangathai-release.jks` ออกจาก repository (และประวัติ git ถ้าต้องการ) แล้วแจ้งผู้ใช้เดิมให้ติดตั้งรุ่นใหม่ครั้งเดียว
+
+**ตัวช่วย:** `tools/set-signing-secrets.sh ไฟล์.jks ชื่อบัญชี/ชื่อ-repo` ตั้ง Secrets ทั้ง 4 ตัวให้ในคำสั่งเดียว (รันในเครื่องคุณ ต้องติดตั้ง GitHub CLI และ `gh auth login` ก่อน)
+
+**ข้อควรรู้:** การลบไฟล์ออกจาก repo ไม่ได้ทำให้กุญแจที่เคยหลุดไปแล้วปลอดภัย เพราะยังเปิดดูได้จากประวัติ git ถ้าต้องการปลอดภัยจริง ต้องสร้างกุญแจใหม่ตามขั้นที่ 1 (ผู้ใช้เดิมต้องติดตั้งใหม่ครั้งเดียว) ส่วนการเก็บกุญแจเดิมไว้ใน Secrets แล้วลบออกจากไฟล์ ช่วยแค่ไม่ให้เห็นในรุ่นถัดไป
 
 ## ขั้นที่ 3: เว็บแอป (GitHub Pages)
 1. ใน repository กด **Settings → Pages**

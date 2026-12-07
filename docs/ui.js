@@ -74,6 +74,48 @@ function renderStats() {
   $('stCache').textContent = st.total.cache;
   const parts = Object.entries(st.today.ai).map(([id, n]) => provider(id).name.replace(/ \(.*\)$/, '') + ' ' + n + ' ครั้ง');
   $('stAi').textContent = parts.length ? 'วันนี้เรียก AI: ' + parts.join(' · ') : 'วันนี้ยังไม่ได้เรียก AI';
+  renderUsage(st);
+  renderKeyStatus();
+}
+
+// ใช้จริง: โทเคนที่ AI รายงานกลับมา คูณราคาจากตารางกลาง (shared/pricing.js)
+function usageRows(bucket) {
+  return Object.entries((bucket && bucket.tok) || {}).map(([k, r]) => {
+    const i = k.indexOf('|'), prov = k.slice(0, i), model = k.slice(i + 1);
+    return { prov, model, r, c: mtCostUsd(prov, model, r.i, r.o) };
+  }).sort((a, b) => b.r.n - a.r.n);
+}
+function renderUsage(st) {
+  const box = $('stUsage');
+  if (!box) return;
+  const today = usageRows(st.today), all = usageRows(st.total);
+  if (!all.length) { box.innerHTML = ''; return; }
+  const sum = (rows) => rows.reduce((a, x) => ({ usd: a.usd + x.c.usd, unk: a.unk + (x.c.known ? 0 : 1) }), { usd: 0, unk: 0 });
+  const cell = (c) => (c.free ? 'ฟรี' : c.known ? fmtBaht(c.usd) : '—');
+  let h = '';
+  if (today.length) {
+    h += '<div class="ctwrap"><table class="costtbl usagetbl"><thead><tr><th>วันนี้ ค่าย · รุ่น</th><th>ครั้ง</th><th>โทเคนเข้า</th><th>โทเคนออก</th><th>ประมาณ</th></tr></thead><tbody>';
+    for (const x of today) {
+      h += '<tr><td><b>' + provider(x.prov).name.replace(/ \(.*\)$/, '') + '</b><br><small>' + x.model + '</small></td><td data-l="ครั้ง">' + x.r.n +
+        '</td><td data-l="โทเคนเข้า">' + x.r.i.toLocaleString() + '</td><td data-l="โทเคนออก">' + x.r.o.toLocaleString() + '</td><td data-l="ประมาณ">' + cell(x.c) + '</td></tr>';
+    }
+    h += '</tbody></table></div>';
+  }
+  const t = sum(today), a = sum(all);
+  h += '<p class="hint">ค่าใช้จ่ายเทียบราคาเต็ม: <b>วันนี้ ' + (t.usd === 0 && t.unk ? '—' : fmtBaht(t.usd)) + '</b> · ทั้งหมดตั้งแต่เริ่มนับ <b>' + (a.usd === 0 && a.unk ? '—' : fmtBaht(a.usd)) + '</b>' +
+    ' · คิดจากโทเคนจริงที่ค่ายรายงาน ถ้าคีย์อยู่ในชั้นฟรี (เช่น Gemini ฟรี) จะไม่เสียเงินจริง' + (t.unk + a.unk ? ' · รุ่นที่ยังไม่รู้ราคาไม่ถูกนับ' : '') + '</p>';
+  box.innerHTML = h;
+}
+function renderKeyStatus() {
+  const box = $('stKeys');
+  if (!box) return;
+  const now = Date.now();
+  const rows = Object.entries(S.paused || {}).filter(([, t]) => t > now).map(([k, t]) => {
+    const parts = k.split('/'), prov = parts[0], tail = parts[parts.length - 1], model = parts.slice(1, -1).join('/');
+    return '<li><b>' + provider(prov).name.replace(/ \(.*\)$/, '') + '</b> …' + tail + ' <small>' + model + '</small> พักอีก ' + Math.max(1, Math.round((t - now) / 60000)) + ' นาที</li>';
+  });
+  box.innerHTML = rows.length
+    ? '<p class="hint"><b>คีย์ที่พักอยู่</b> (โควต้าเต็มหรือคีย์มีปัญหา แอปข้ามไปคีย์ถัดไปให้เอง และกลับมาลองใหม่เมื่อครบเวลา)</p><ul class="tips">' + rows.join('') + '</ul>' : '';
 }
 
 function agoText(t) {

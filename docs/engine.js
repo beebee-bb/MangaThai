@@ -101,6 +101,19 @@ function stat(kind, prov) {
   ls.set('stats', st);
 }
 
+/** บันทึกโทเคนที่ใช้จริงจากคำตอบของ AI ต่อ "ค่าย|รุ่น" (วันนี้ + ทั้งหมด) */
+function usageStat(ep, u) {
+  if (!u) return;
+  const st = loadStats(), key = ep.provider + '|' + ep.model;
+  for (const b of [st.today, st.total]) {
+    b.tok = b.tok || {};
+    const r = b.tok[key] || (b.tok[key] = { n: 0, i: 0, o: 0 });
+    r.n++; r.i += u.i; r.o += u.o;
+  }
+  ls.set('stats', st);
+  if (typeof renderStats === 'function') renderStats();
+}
+
 // ====================================================================== แปลหนึ่งหน้า
 function chunksOf(W, H) {
   const ch = Math.round(W * 1.5);
@@ -149,8 +162,9 @@ async function aiLines(bmp, gen, sk) {
     u += 'Find all text in this image and translate it.';
     const sys = strict ? SYSTEM + '\n' + strictRule(g) : SYSTEM;
 
-    const { json, ep } = await askAi(sys, u, chunkJpeg(bmp, c), temp, (m) => toast(m));
+    const { json, ep, usage } = await askAi(sys, u, chunkJpeg(bmp, c), temp, (m) => toast(m));
     stat('ai', ep.provider);
+    usageStat(ep, usage);
     const lines = Array.isArray(json.lines) ? json.lines : [];
     const ch = c.y1 - c.y0;
     const got = [];

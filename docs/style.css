@@ -329,3 +329,6 @@ dialog::backdrop { background: rgba(8, 2, 5, .72); backdrop-filter: blur(2px); }
   .rankgrid { grid-template-columns: 1fr; }
   .gtabs button { flex: 0 0 auto; padding: 10px 12px; }
 }
+
+.usagetbl { min-width: 460px; }
+@media (max-width: 600px) { .usagetbl { min-width: 0; } }
