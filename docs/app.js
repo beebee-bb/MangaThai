@@ -99,15 +99,24 @@ function init() {
   });
 
   // ---------- เมนู
-  const goTo = { home: () => window.scrollTo({ top: 0, behavior: 'smooth' }) };
+  // กดเมนูแล้วสลับเป็น "หน้า" ทีละหน้า (ไม่เลื่อนลงหน้ายาว) ข้อมูลของแต่ละหน้ายังอยู่ครบ แค่ซ่อนหน้าอื่น
+  const VIEW_OF = { home: 'home', library: 'library', history: 'history', guidePanel: 'guidePanel', install: 'install' };
+  function showView(g) {
+    const v = VIEW_OF[g] || 'home';
+    document.querySelectorAll('main#home [data-v]').forEach((el) => el.classList.toggle('vhide', el.dataset.v !== v));
+    document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('active', x.dataset.go === v));
+    document.body.dataset.view = v;
+    window.scrollTo({ top: 0 });
+  }
+  window.showView = showView;
   document.querySelectorAll('#nav button').forEach((b) => {
     b.onclick = () => {
       const g = b.dataset.go;
       if (g === 'settings') { openSettings('ai'); return; }
-      document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('active', x === b));
-      if (goTo[g]) goTo[g](); else $(g).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      showView(g);
     };
   });
+  showView('home');
   $('btnSettings').onclick = () => openSettings('ai');
 
   // ---------- คลังหนังสือ

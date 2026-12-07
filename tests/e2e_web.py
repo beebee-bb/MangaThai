@@ -115,11 +115,13 @@ with sync_playwright() as pw:
     # back home; stats
     pg.keyboard.press('Escape'); pg.wait_for_timeout(500)
     print('reader hidden:', pg.evaluate("document.getElementById('reader').classList.contains('hidden')"))
+    pg.click('#nav button[data-go=history]')   # สถิติอยู่ในหน้า 'อ่านล่าสุด'
     print('stats:', pg.inner_text('#stToday'), pg.inner_text('#stTotal'), pg.inner_text('#stCache'), '|', pg.inner_text('#stAi'))
     check('AI usage line shows 3 calls', '3 ครั้ง' in pg.inner_text('#stAi'))
     ut=pg.inner_text('#stUsage'); kt=pg.inner_text('#stKeys')
     print('USAGE:',ut.replace('\n',' | ')[:260]); print('KEYS:',kt.replace('\n',' | ')[:200])
     check('real tokens 4,500 / 1,050', '4,500' in ut and '1,050' in ut)
+    pg.click('#nav button[data-go=home]')
     assert '4,500' in ut and '1,050' in ut, 'usage tokens wrong (expected in 4,500 out 1,050 for 3 calls)'
     assert 'พักอีก' in kt, 'paused key not shown'
     # reopen same images -> must come from cache (no new AI calls)
@@ -142,8 +144,10 @@ with sync_playwright() as pw:
     check('cbz 3 pages, cache hit', pg.evaluate('S.pages.length')==3 and len(calls)-n0==0)
     pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
     # library add
+    pg.click('#nav button[data-go=library]')
     pg.click('#libAdd'); pg.fill('#lTitle','ศิษย์พี่ใหญ่ของข้า'); pg.select_option('#lStatus','fav'); pg.click('#lSave'); pg.wait_for_timeout(200)
     print('library:', pg.inner_text('#libList')[:80].replace('\n',' | '))
+    pg.click('#nav button[data-go=home]')
     pg.screenshot(path=OUT+'/s7_home_after.png', full_page=True)
 
     # ---- link flow through fake Apps Script proxy

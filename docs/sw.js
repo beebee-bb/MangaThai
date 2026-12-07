@@ -1,5 +1,5 @@
 // ตัวช่วยให้เว็บแอปติดตั้งได้ เปิดได้แม้เน็ตช้า และรับภาพ/ลิงก์ที่แชร์มาจากแอปอื่น
-const CACHE = 'mtt-shell-v11';
+const CACHE = 'mtt-shell-v12';
 const SHELL = ['./', './index.html', './style.css', './catalog.js', './data.js', './aicall.js', './zip.js', './core.js', './pricing.js', './cost.js', './paint.js', './engine.js', './ui.js', './reader.js', './app.js',
   './mascot-engine.js', './hero.webp', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './mascot/sticker_06.png', './mascot/sticker_07.png', './mascot/sticker_08.png', './mascot/sticker_10.png',

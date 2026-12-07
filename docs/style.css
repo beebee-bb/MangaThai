@@ -332,3 +332,52 @@ dialog::backdrop { background: rgba(8, 2, 5, .72); backdrop-filter: blur(2px); }
 
 .usagetbl { min-width: 460px; }
 @media (max-width: 600px) { .usagetbl { min-width: 0; } }
+
+/* ---------- เมนูแยกหน้า (กดเมนูแล้วสลับหน้า ไม่เลื่อนลง) */
+.vhide { display: none !important; }
+main#home > #library, main#home > #guidePanel, main#home > #install, main#home > .dashboard { margin-top: 18px; }
+.dashboard[data-v] { min-height: 40vh; }
+
+/* ---------- เมนูข้างให้เด่นชัดแบบ SubThai */
+#nav { gap: 12px; }
+#nav button { padding: 13px 14px; font-size: 16px; border-radius: 14px; background: linear-gradient(#1d0f18, #140a11); }
+#nav button b { font-weight: 600; }
+#nav button.active { background: linear-gradient(135deg, #8a0f33, #4a0a1d); border-color: #ff9da7; box-shadow: 0 0 16px var(--glow), inset 0 0 10px #ff335c40; }
+
+/* ---------- หน้าแรกพอดีกับทุกความกว้าง (ย่อหน้าต่างแล้วไม่ล้น) */
+.hero { grid-template-columns: minmax(240px, 42%) minmax(0, 1fr); }
+.art { background-position: 28% 18%; }
+.translate { container-type: inline-size; padding: 22px 26px; min-width: 0; }
+.logo.big { font-size: clamp(34px, 5vw, 52px); }
+.translate .panel { padding: 16px; }
+.tabs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.options select { text-overflow: ellipsis; }
+.startrow .primary { min-width: 0; font-size: clamp(16px, 2.4cqi, 20px); white-space: nowrap; }
+@container (max-width: 520px) {
+  .options { grid-template-columns: 1fr; }
+  .startrow { flex-wrap: wrap; }
+  .startrow .primary { flex: 1 1 100%; }
+  .keybtn { flex: 1 1 100%; }
+  .tabs { flex-wrap: wrap; }
+  .tabs button { flex: 1 1 30%; }
+}
+/* จอกลาง (801–1050px): ยังแบ่งซ้าย-ขวา ภาพแคบลงให้ฟอร์มกว้างพอ */
+@media (min-width: 801px) and (max-width: 1050px) {
+  .hero { grid-template-columns: minmax(200px, 34%) minmax(0, 1fr); }
+  .art { background-position: 72% 20%; }
+  .translate { padding: 18px; }
+}
+.tabs button { white-space: normal; line-height: 1.25; font-size: 13px; }
+@container (max-width: 640px) {
+  .options { grid-template-columns: 1fr; }
+  .startrow { flex-wrap: wrap; }
+  .startrow .primary { flex: 1 1 100%; }
+  .keybtn { flex: 1 1 100%; }
+}
+/* มือถือ: แถบเมนูล่างต้องกลับเป็นแบบกะทัดรัด (กันโดนกฎเมนูข้างด้านบนทับ) */
+@media (max-width: 800px) {
+  #nav { gap: 2px; }
+  #nav button { padding: 6px 4px; font-size: 11px; background: none; border: 0; border-radius: 10px; }
+  #nav button b { font-weight: 500; }
+  #nav button.active { background: rgba(224, 46, 78, .25); box-shadow: none; }
+}
