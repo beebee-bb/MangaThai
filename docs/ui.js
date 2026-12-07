@@ -260,9 +260,16 @@ function drawKeys() {
     row.append(n, input, sel,
       mk('ดู', 'แสดง/ซ่อนคีย์', () => { input.type = input.type === 'password' ? 'text' : 'password'; }),
       mk('↑', 'เลื่อนขึ้น (ลองก่อน)', () => { if (i > 0) { [editKeys[i - 1], editKeys[i]] = [editKeys[i], editKeys[i - 1]]; drawKeys(); } }),
-      mk('×', 'ลบคีย์นี้', () => { editKeys.splice(i, 1); if (!editKeys.length) editKeys.push({ k: '', p: '' }); drawKeys(); }));
+      mk('×', 'ลบคีย์นี้', () => { editKeys.splice(i, 1); if (!editKeys.length) editKeys.push({ k: '', p: '', m: '' }); drawKeys(); }));
     upd();
     row.appendChild(tag);
+    const mi = document.createElement('input');
+    mi.type = 'text'; mi.autocomplete = 'off'; mi.spellcheck = false; mi.className = 'kmodel';
+    mi.value = e.m || '';
+    mi.placeholder = 'รุ่นของคีย์นี้ (เว้นว่าง = ใช้รุ่นตามค่าย) เช่น claude-haiku-5-5';
+    mi.title = 'ตั้งรุ่นเฉพาะคีย์นี้ ใช้ค่ายเดียวกันหลายรุ่นคู่กันได้';
+    mi.oninput = () => { e.m = mi.value.trim(); };
+    row.appendChild(mi);
     box.appendChild(row);
   });
 }
@@ -295,8 +302,8 @@ function viewSig() { return [$('vFont').value, $('vSize').value, $('vStroke').ch
 
 function openSettings(tab) {
   keyPool();
-  editKeys = keyPool().map((e) => ({ k: e.k || '', p: e.p || '' }));
-  if (!editKeys.length) editKeys.push({ k: '', p: '' });
+  editKeys = keyPool().map((e) => ({ k: e.k || '', p: e.p || '', m: e.m || '' }));
+  if (!editKeys.length) editKeys.push({ k: '', p: '', m: '' });
   $('sAiOn').checked = ls.get('aiOn', true);
   $('sFail').checked = ls.get('failover', true);
   $('sConc').value = String(ls.get('conc', 2));
@@ -349,7 +356,7 @@ function openSettings(tab) {
 }
 
 function saveSettings() {
-  const pool = editKeys.map((e) => ({ k: (e.k || '').trim(), p: e.p || '' })).filter((e) => e.k || e.p === 'custom');
+  const pool = editKeys.map((e) => { const o = { k: (e.k || '').trim(), p: e.p || '' }; if ((e.m || '').trim()) o.m = e.m.trim(); return o; }).filter((e) => e.k || e.p === 'custom');
   ls.set('keys', pool);
   ls.set('aiOn', $('sAiOn').checked);
   ls.set('failover', $('sFail').checked);

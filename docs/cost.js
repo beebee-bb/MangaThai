@@ -11,7 +11,9 @@ const COST = {
 };
 const PRICES = [
   { name: 'Claude Sonnet 5.5', tag: 'แนะนำ', kind: 'claude', inP: 2, outP: 10 },
+  { name: 'DeepSeek V4.1 Flash', tag: 'ถูกมาก', kind: 'deepseek', inP: 0.30, outP: 1.20, est: true },   // ราคาช่วงเร่งด่วน (นอกช่วงถูกลงครึ่งหนึ่ง)
   { name: 'Claude Haiku 5.5', tag: 'ถูก', kind: 'claude', inP: 0.10, outP: 0.50 },
+  { name: 'Grok 4.1 Fast', kind: 'grok', inP: 0.20, outP: 0.50, est: true },
   { name: 'Gemini 3.5 Flash', kind: 'gemini', inP: 1.5, outP: 9 },
   { name: 'Gemini 3.5 Flash-Lite', kind: 'gemini', inP: 0.30, outP: 2.5 },
   { name: 'GPT-5.4 mini', kind: 'gpt', inP: 0.75, outP: 4.5 }
@@ -21,6 +23,8 @@ const PRICES = [
 function imageTokens(kind, w, h) {
   if (kind === 'claude') return Math.min(1568, Math.ceil(w / 28) * Math.ceil(h / 28));              // แพตช์ 28px เพดาน ~1,568
   if (kind === 'gemini') return 1120;                                                                // Gemini 3 ค่าเริ่มต้น (low = 280)
+  if (kind === 'deepseek') return 384;                                                               // DeepSeek รุ่นดูภาพก่อนหน้า ย่อภาพให้ไม่เกิน ~384 โทเคน (V4.1 ยังไม่ยืนยัน)
+  if (kind === 'grok') return 1500;                                                                  // xAI ยังไม่ได้ตรวจสูตร ใช้ค่าประมาณ
   if (kind === 'gpt') return Math.round(Math.min(1536, Math.ceil(w / 32) * Math.ceil(h / 32)) * 1.62);  // แพตช์ 32px × ตัวคูณ (เพดาน 1,536 แพตช์)
   return 1000;
 }
@@ -109,7 +113,7 @@ function renderCost() {
     '<th>ตัวแปล</th><th>โทเคนต่อ 1 รูป<br><small>เข้า (ภาพ+คำสั่ง)</small></th><th>ต่อ 1 รูป</th><th>ต่อ 1 กล่อง<br><small>~' + COST.boxOut + ' โทเคนออก</small></th>' +
     '<th>ต่อ 1 ตอน</th><th>เติม $5 (฿' + Math.round(5 * COST.fx) + ') อ่านได้</th></tr></thead><tbody>';
   for (const { m, c } of rows) {
-    h += '<tr><td>' + m.name + tagHtml(m.tag) + '</td><td>' + c.tin.toLocaleString() + ' <small>(ภาพ ' + c.img.toLocaleString() + ')</small></td>' +
+    h += '<tr><td>' + m.name + tagHtml(m.tag) + (m.est ? ' <small>(ประมาณ)</small>' : '') + '</td><td>' + c.tin.toLocaleString() + ' <small>(ภาพ ' + c.img.toLocaleString() + ')</small></td>' +
       '<td data-l="ต่อ 1 รูป">' + money(c.perImg) + '</td><td data-l="ต่อ 1 กล่อง">' + money(c.perBox) + '</td><td data-l="ต่อ 1 ตอน">' + money(c.chap) + '</td><td data-l="เติม $5 อ่านได้">~' + Math.floor(5 / c.chap) + ' ตอน</td></tr>';
   }
   h += '</tbody></table></div>';
@@ -121,7 +125,7 @@ function renderCost() {
     'ราคาต่อ 1 ล้านโทเคน (เข้า/ออก): ' + PRICES.map((m) => m.name + ' $' + m.inP + '/$' + m.outP).join(' · ') + '</p>' +
     '<p class="hint">ตัวเลขเป็นค่าประมาณ ค่าจริงขึ้นกับจำนวนกล่องมากกว่าจำนวนรูป · เปิดตอนเดิมซ้ำไม่เสียเงินเพิ่ม (มีแคช) · ' +
     'ค่ายที่มี "โหมดคิด" (Gemini Flash, GPT) ถ้าไม่ปิดโหมดคิด โทเคนที่ใช้คิดจะคิดเงินเป็นโทเคนขาออกด้วย ค่าจริงอาจสูงกว่านี้ · ' +
-    'DeepSeek ดูภาพไม่ได้ · Ollama รันในเครื่อง ฟรี (ต้องมีการ์ดจอแรงๆ) · อัตราแลกเปลี่ยนเป็นค่าประมาณ แก้ได้ด้านบน</p>';
+    'DeepSeek V4.1 Flash คิดราคาช่วงเร่งด่วน (นอกช่วงถูกลงครึ่งหนึ่ง) และขนาดภาพ ~384 โทเคนเป็นค่าของรุ่นก่อนหน้า · Grok 4.1 Fast ขนาดภาพเป็นค่าประมาณ · Ollama รันในเครื่อง ฟรี (ต้องมีการ์ดจอแรงๆ) · อัตราแลกเปลี่ยนเป็นค่าประมาณ แก้ได้ด้านบน</p>';
   box.innerHTML = h;
   const bind = (id, key) => {
     const el = document.getElementById(id);

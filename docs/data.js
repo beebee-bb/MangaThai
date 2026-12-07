@@ -149,6 +149,7 @@ const PROVIDERS = [
   { id: 'openai', name: 'OpenAI (ChatGPT)', model: 'gpt-5.4-mini', base: 'https://api.openai.com/v1', keyUrl: 'https://platform.openai.com/api-keys' },
   { id: 'claude', name: 'Anthropic Claude', model: 'claude-sonnet-5-5', base: '', keyUrl: 'https://console.anthropic.com/settings/keys' },
   { id: 'openrouter', name: 'OpenRouter (รวมหลายค่ายในคีย์เดียว)', model: 'openrouter/auto', base: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/keys' },
+  { id: 'deepseek', name: 'DeepSeek (ถูกมาก ดูภาพได้)', model: 'deepseek-flash', base: 'https://api.deepseek.com', keyUrl: 'https://platform.deepseek.com/api_keys' },
   { id: 'groq', name: 'Groq (ฟรี เร็วมาก)', model: 'qwen/qwen3.8-27b', base: 'https://api.groq.com/openai/v1', keyUrl: 'https://console.groq.com/keys' },
   { id: 'xai', name: 'xAI Grok', model: 'grok-4.7', base: 'https://api.x.ai/v1', keyUrl: 'https://console.x.ai' },
   { id: 'custom', name: 'ค่ายอื่น (รูปแบบ OpenAI)', model: '', base: '', keyUrl: '' }
@@ -198,6 +199,7 @@ function detectProvider(key) {
   if (/^sk-or-/.test(key)) return 'openrouter';
   if (/^xai-/.test(key)) return 'xai';
   if (/^gsk_/.test(key)) return 'groq';
+  if (/^sk-[0-9a-f]{32}$/.test(key)) return 'deepseek';   // คีย์ DeepSeek = sk- ตามด้วย hex 32 ตัว (แยกจาก OpenAI)
   if (/^sk-/.test(key)) return 'openai';
   return '';
 }

@@ -292,3 +292,8 @@ dialog::backdrop { background: rgba(8, 2, 5, .72); backdrop-filter: blur(2px); }
 }
 @media (max-width: 600px) { .costtbl td[data-l] > div { flex: 1; min-width: 0; } .freetbl td[data-l] small { display: block; } }
 @media (max-width: 600px) { .ctotal td:last-child { display: none; } }
+.keyrow .kmodel { grid-column: 2 / -1; font-size: 12px; padding: 7px 10px; }
+
+/* กล่องต้อนรับ: ปุ่มลิงก์เป็นแบบอินไลน์ ทำให้ช่องกรอกซ้อนทับ จึงทำเป็นบล็อกพร้อมระยะห่าง */
+#welcome .dlg > .btn { display: inline-block; margin: 6px 0 14px; text-decoration: none; }
+#welcome .dlg > input { display: block; width: 100%; margin: 0 0 8px; }

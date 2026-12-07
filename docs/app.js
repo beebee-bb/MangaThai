@@ -145,7 +145,7 @@ function init() {
   document.querySelectorAll('#stabs button').forEach((b) => { b.onclick = () => settingsTab(b.dataset.tab); });
   $('sCancel').onclick = $('sCancel2').onclick = () => $('dlg').close();
   $('sSave').onclick = saveSettings;
-  $('addKey').onclick = () => { editKeys.push({ k: '', p: '' }); drawKeys(); const ins = $('keyRows').querySelectorAll('input'); ins[ins.length - 1].focus(); };
+  $('addKey').onclick = () => { editKeys.push({ k: '', p: '', m: '' }); drawKeys(); const ins = $('keyRows').querySelectorAll('input:not(.kmodel)'); ins[ins.length - 1].focus(); };
   $('sSeries').onchange = () => { stashSeries(); showSeries($('sSeries').value); };
   $('sReset').onclick = () => { const g = genre(curGenre()); $('sBanned').value = g.banned; $('sReplace').value = g.replace; };
   $('sSync').onclick = () => { ls.set('proxy', $('sProxy').value.trim()); ls.set('proxyKey', $('sProxyKey').value.trim()); syncNow(true); };

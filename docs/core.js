@@ -133,10 +133,10 @@ function endpoints() {
   for (const e of keyPool()) {
     if (!usableEntry(e)) continue;
     const id = poolProvider(e), pv = provider(id);
-    const base = { provider: id, key: (e.k || '').trim(), model: ls.get('model:' + id, '').trim() || pv.model,
+    const base = { provider: id, key: (e.k || '').trim(), model: (e.m || '').trim() || ls.get('model:' + id, '').trim() || pv.model,
       base: ls.get('base:' + id, '').trim() || pv.base };
     const list = [base];
-    if (id === 'gemini' && base.model !== GEMINI_LITE) list.push(Object.assign({}, base, { model: GEMINI_LITE }));
+    if (id === 'gemini' && !e.m && base.model !== GEMINI_LITE) list.push(Object.assign({}, base, { model: GEMINI_LITE }));
     for (const ep of list) {
       const k = epKey(ep);
       if (seen[k] || (S.paused[k] || 0) > Date.now()) continue;
