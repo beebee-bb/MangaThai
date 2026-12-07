@@ -2204,6 +2204,19 @@ public class MainActivity extends Activity implements Engine.Callback {
         ed.apply();
     }
 
+    @Override
+    public synchronized void countTokens(String key, long in, long out) {
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+        JSONObject u;
+        try { u = new JSONObject(prefs.getString("usage", "{}")); } catch (Exception e) { u = new JSONObject(); }
+        try {
+            if (!today.equals(u.optString("d"))) { u = new JSONObject(); u.put("d", today); }
+            u.put("ti:" + key, u.optLong("ti:" + key, 0) + in);
+            u.put("to:" + key, u.optLong("to:" + key, 0) + out);
+        } catch (Exception ignored) { }
+        prefs.edit().putString("usage", u.toString()).apply();
+    }
+
     /** สรุปการใช้งานวันนี้ */
     private String usageText() {
         String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
@@ -2220,6 +2233,13 @@ public class MainActivity extends Activity implements Engine.Callback {
             }
         }
         if (u.optInt("google") > 0) sb.append(" · Google แปล ").append(u.optInt("google")).append(" ภาพ");
+        long tin = 0, tout = 0;
+        for (java.util.Iterator<String> it = u.keys(); it.hasNext(); ) {
+            String k = it.next();
+            if (k.startsWith("ti:")) tin += u.optLong(k);
+            else if (k.startsWith("to:")) tout += u.optLong(k);
+        }
+        if (tin + tout > 0) sb.append(" · โทเคนจริง เข้า ").append(String.format(java.util.Locale.US, "%,d", tin)).append(" ออก ").append(String.format(java.util.Locale.US, "%,d", tout));
         return sb.toString();
     }
 

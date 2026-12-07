@@ -62,3 +62,11 @@ dependencies {
     implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
 }
+
+// ถ้าย้ายกุญแจออกจาก repo แล้ว (เหลือแต่ MT_KEYSTORE_BASE64 ใน Secrets) workflow จะถอดไฟล์มาวางที่นี่ให้ก่อนบิลด์
+// ถ้าไม่มีไฟล์ จะหยุดพร้อมข้อความชัดเจน แทนที่จะเซ็นด้วยกุญแจอื่นแล้วทำให้ผู้ใช้เดิมอัปเดตทับไม่ได้
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name == 'assembleRelease' || it.name == 'packageRelease' } && !file('mangathai-release.jks').exists()) {
+        throw new GradleException('ไม่พบกุญแจเซ็นแอป app/mangathai-release.jks — ตั้ง Secret MT_KEYSTORE_BASE64 (ดู README หัวข้อกุญแจเซ็นแอป และ tools/set-signing-secrets.sh)')
+    }
+}

@@ -58,6 +58,8 @@ class Engine {
         String replaceRules();
         /** นับการใช้งานรายวัน: "img" = แปล 1 ภาพ, "ai:<ค่าย>" = เรียก AI 1 ครั้ง, "google" = ใช้ Google แปล */
         void count(String what);
+        /** นับโทเคนที่ใช้จริงของค่าย|รุ่น (เข้า, ออก) จากที่ AI รายงานกลับมา */
+        void countTokens(String key, long in, long out);
         /** AI เจอชื่อเฉพาะใหม่ (ต้นฉบับ, ไทย) ให้ผู้ใช้กดยืนยันก่อนเพิ่มเข้ารายชื่อคำเฉพาะ */
         void suggestNames(String seriesKey, List<String[]> names);
     }
@@ -192,6 +194,12 @@ class Engine {
     private final LruCache<String, String> translations = new LruCache<>(3000);
     private final Map<String, TextRecognizer> recognizers = new HashMap<>();
     volatile String userAgent;
+
+    /** เก็บโทเคนของการเรียก AI ล่าสุดในเธรดนี้ (ต้องเรียกทันทีหลังเรียก ก่อนมีการเรียกอื่นทับ) */
+    private void noteTokens(Ai.Endpoint ep) {
+        long[] u = Ai.LAST_USAGE.get();
+        if (u != null && ep != null) cb.countTokens(ep.provider + "|" + ep.model, u[0], u[1]);
+    }
 
     Engine(Callback cb) {
         this.cb = cb;
@@ -462,6 +470,7 @@ class Engine {
                 Ai.Endpoint ep = ch.get(n);
                 try {
                     r = Ai.translate(ep, ai, b.jpeg, texts, centers, lang, userAgent);
+                    noteTokens(ep);
                     used = ep;
                     if (n > 0) noticeOnce("ตัวหลักใช้ไม่ได้ (" + lastErr + ") ตอนนี้แปลด้วย " + ep.label());
                     else lastAiNotice = "";
@@ -496,6 +505,7 @@ class Engine {
                 if (!bad.isEmpty()) {
                     try {
                         Map<Integer, String> fixed = Ai.repair(used, ai, bad, userAgent);
+                        noteTokens(used);
                         for (Map.Entry<Integer, String> en : fixed.entrySet())
                             if (bad.containsKey(en.getKey()) && en.getValue() != null && !en.getValue().trim().isEmpty())
                                 r.lines.put(en.getKey(), en.getValue());

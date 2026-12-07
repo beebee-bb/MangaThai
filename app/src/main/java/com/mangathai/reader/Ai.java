@@ -442,7 +442,11 @@ final class Ai {
         }
     }
 
+    /** โทเคนที่ AI รายงานกลับมาของการเรียกล่าสุดในเธรดนี้ {เข้า, ออก} (null = ค่ายไม่ส่งมา) ใช้นับค่าใช้จ่ายจริง */
+    static final ThreadLocal<long[]> LAST_USAGE = new ThreadLocal<>();
+
     private static String call(Endpoint e, String system, String user, String jpeg, double temp, String ua) throws IOException {
+        LAST_USAGE.set(null);
         if (e.key.isEmpty() && !"custom".equals(e.provider)) throw new IOException("ยังไม่ได้ใส่คีย์ " + providerName(e.provider));
         try {
             switch (e.provider) {
@@ -472,6 +476,8 @@ final class Ai {
         String[] r = post("https://generativelanguage.googleapis.com/v1beta/models/" + e.model + ":generateContent", h, body, ua);
         check(e, r);
         JSONObject j = new JSONObject(r[1]);
+        JSONObject um = j.optJSONObject("usageMetadata");
+        if (um != null) LAST_USAGE.set(new long[]{um.optLong("promptTokenCount"), um.optLong("candidatesTokenCount") + um.optLong("thoughtsTokenCount")});   // โทเคนที่ใช้คิดคิดเงินเป็นขาออก
         JSONArray cands = j.optJSONArray("candidates");
         if (cands == null || cands.length() == 0) throw new IOException("Gemini ไม่ตอบ (อาจถูกกรองเนื้อหา)");
         JSONObject content = cands.getJSONObject(0).optJSONObject("content");
@@ -506,7 +512,10 @@ final class Ai {
             String[] r = post("https://api.anthropic.com/v1/messages", h, body, ua);
             if (r[0].equals("400") && useTemp && r[1].contains("temperature")) { useTemp = false; continue; }
             check(e, r);
-            JSONArray parts = new JSONObject(r[1]).optJSONArray("content");
+            JSONObject cj = new JSONObject(r[1]);
+            JSONObject cu = cj.optJSONObject("usage");
+            if (cu != null) LAST_USAGE.set(new long[]{cu.optLong("input_tokens") + cu.optLong("cache_creation_input_tokens") + cu.optLong("cache_read_input_tokens"), cu.optLong("output_tokens")});
+            JSONArray parts = cj.optJSONArray("content");
             StringBuilder text = new StringBuilder();
             if (parts != null) for (int i = 0; i < parts.length(); i++) {
                 JSONObject p = parts.getJSONObject(i);
@@ -551,6 +560,8 @@ final class Ai {
             }
             check(e, r);
             JSONObject j = new JSONObject(r[1]);
+            JSONObject ou = j.optJSONObject("usage");
+            if (ou != null) LAST_USAGE.set(new long[]{ou.optLong("prompt_tokens"), ou.optLong("completion_tokens")});
             JSONArray ch = j.optJSONArray("choices");
             if (ch == null || ch.length() == 0) throw new IOException(e.label() + " ไม่ตอบ");
             JSONObject msg = ch.getJSONObject(0).optJSONObject("message");
