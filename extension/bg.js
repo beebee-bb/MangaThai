@@ -2,7 +2,7 @@
 'use strict';
 importScripts('engine.js');
 
-const PIDS = ['gemini', 'openai', 'claude', 'openrouter', 'groq', 'xai', 'custom'];
+const PIDS = ['gemini', 'openai', 'claude', 'openrouter', 'deepseek', 'groq', 'xai', 'custom'];
 
 async function loadCfg() {
   const s = await chrome.storage.local.get(null);

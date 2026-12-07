@@ -26,7 +26,7 @@ chrome.storage.local.get(null, function (s) {
   $('fab').checked = s.fab !== false;
   $('notes').value = s.notes || '';
   // คีย์หลายอัน (ย้ายจากรุ่นเก่าที่เก็บแยกตามค่าย)
-  if (Array.isArray(s.keys)) keys = s.keys.map(function (e) { return { k: e.k || '', p: e.p || '' }; });
+  if (Array.isArray(s.keys)) keys = s.keys.map(function (e) { return { k: e.k || '', p: e.p || '', m: e.m || '' }; });
   else {
     var prim = s.provider || 'gemini';
     [prim].concat(PROVIDERS.map(function (p) { return p.id; }).filter(function (id) { return id !== prim; })).forEach(function (id) {
@@ -64,19 +64,23 @@ function drawKeys() {
     row.appendChild(n); row.appendChild(input); row.appendChild(sel);
     row.appendChild(btn('👁', 'แสดง/ซ่อนคีย์', function () { input.type = input.type === 'password' ? 'text' : 'password'; }));
     row.appendChild(btn('↑', 'เลื่อนขึ้น (ลองก่อน)', function () { if (i > 0) { var t = keys[i - 1]; keys[i - 1] = keys[i]; keys[i] = t; drawKeys(); } }));
-    row.appendChild(btn('×', 'ลบ', function () { keys.splice(i, 1); if (!keys.length) keys.push({ k: '', p: '' }); drawKeys(); }));
+    row.appendChild(btn('×', 'ลบ', function () { keys.splice(i, 1); if (!keys.length) keys.push({ k: '', p: '', m: '' }); drawKeys(); }));
     upd();
     row.appendChild(tag);
+    var mi = document.createElement('input'); mi.type = 'text'; mi.autocomplete = 'off'; mi.spellcheck = false; mi.className = 'kmodel';
+    mi.value = e.m || ''; mi.placeholder = 'รุ่นของคีย์นี้ (เว้นว่าง = ตามค่าย)'; mi.title = 'ตั้งรุ่นเฉพาะคีย์นี้';
+    mi.addEventListener('input', function () { e.m = mi.value.trim(); });
+    row.appendChild(mi);
     box.appendChild(row);
   });
 }
 $('addKey').addEventListener('click', function () {
-  keys.push({ k: '', p: '' }); drawKeys();
-  var ins = $('keyRows').querySelectorAll('input'); ins[ins.length - 1].focus();
+  keys.push({ k: '', p: '', m: '' }); drawKeys();
+  var ins = $('keyRows').querySelectorAll('input:not(.kmodel)'); ins[ins.length - 1].focus();
 });
 
 function save(cb) {
-  store.keys = keys.map(function (e) { return { k: (e.k || '').trim(), p: e.p || '' }; }).filter(function (e) { return e.k; });
+  store.keys = keys.map(function (e) { var o = { k: (e.k || '').trim(), p: e.p || '' }; if ((e.m || '').trim()) o.m = e.m.trim(); return o; }).filter(function (e) { return e.k; });
   store.genre = $('genre').value;
   store.style = $('style').value;
   store.font = $('font').value;

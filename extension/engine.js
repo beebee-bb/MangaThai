@@ -149,6 +149,7 @@ const PROVIDERS = [
   { id: 'openai', name: 'OpenAI (ChatGPT)', model: 'gpt-5.4-mini', base: 'https://api.openai.com/v1', keyUrl: 'https://platform.openai.com/api-keys' },
   { id: 'claude', name: 'Anthropic Claude', model: 'claude-sonnet-5-5', base: '', keyUrl: 'https://console.anthropic.com/settings/keys' },
   { id: 'openrouter', name: 'OpenRouter (รวมหลายค่ายในคีย์เดียว)', model: 'openrouter/auto', base: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/keys' },
+  { id: 'deepseek', name: 'DeepSeek (ถูกมาก ดูภาพได้)', model: 'deepseek-flash', base: 'https://api.deepseek.com', keyUrl: 'https://platform.deepseek.com/api_keys' },
   { id: 'groq', name: 'Groq (ฟรี เร็วมาก)', model: 'qwen/qwen3.8-27b', base: 'https://api.groq.com/openai/v1', keyUrl: 'https://console.groq.com/keys' },
   { id: 'xai', name: 'xAI Grok', model: 'grok-4.7', base: 'https://api.x.ai/v1', keyUrl: 'https://console.x.ai' },
   { id: 'custom', name: 'ค่ายอื่น (รูปแบบ OpenAI)', model: '', base: '', keyUrl: '' }
@@ -354,6 +355,7 @@ function detectProvider(key){
   if(/^sk-or-/.test(key)) return 'openrouter';
   if(/^xai-/.test(key)) return 'xai';
   if(/^gsk_/.test(key)) return 'groq';
+  if(/^sk-[0-9a-f]{32}$/.test(key)) return 'deepseek';
   if(/^sk-/.test(key)) return 'openai';
   return '';
 }
@@ -373,10 +375,10 @@ function endpoints(cfg){
     const id=e.p || detectProvider(key) || 'custom';
     if(!key && id!=='custom') continue;
     const pv=provider(id);
-    const ep={ provider:id, key, model:((cfg.models||{})[id]||'').trim()||pv.model, base:((cfg.bases||{})[id]||'').trim()||pv.base };
+    const ep={ provider:id, key, model:(e.m||'').trim()||((cfg.models||{})[id]||'').trim()||pv.model, base:((cfg.bases||{})[id]||'').trim()||pv.base };
     if(id==='custom' && (!ep.base||!ep.model)) continue;
     const list=[ep];
-    if(id==='gemini' && ep.model!==GEMINI_LITE) list.push(Object.assign({},ep,{model:GEMINI_LITE}));
+    if(id==='gemini' && !e.m && ep.model!==GEMINI_LITE) list.push(Object.assign({},ep,{model:GEMINI_LITE}));
     for(const x of list){ const k=epKey(x); if(seen[k]||(_paused[k]||0)>Date.now()) continue; seen[k]=1; out.push(x); }
     if(cfg.failover===false && out.length) break;
   }

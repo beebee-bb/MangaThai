@@ -23,6 +23,7 @@
     <button data-go="home" class="active"><span>⌂</span><b>หน้าหลัก</b></button>
     <button data-go="library"><span>▤</span><b>คลังหนังสือ</b></button>
     <button data-go="history"><span>◷</span><b>อ่านล่าสุด</b></button>
+    <button data-go="guidePanel"><span>◈</span><b>คู่มือ</b></button>
     <button data-go="install"><span>↓</span><b>ดาวน์โหลด</b></button>
     <button data-go="settings"><span>⚙</span><b>ตั้งค่า AI</b></button>
   </nav>
@@ -106,16 +107,27 @@
     <div id="libList"></div>
   </section>
 
-  <section class="panel" id="costFreePanel">
-    <h2>◈ ค่ายฟรี สมัครได้ที่ไหน · อ่านได้กี่รูป</h2>
-    <p class="hint">ไม่อยากเสียเงิน ใส่คีย์ฟรีของ Gemini, Groq และ OpenRouter ได้เลย ตารางนี้บอกว่าวันหนึ่งอ่านได้กี่รูป กี่กล่องข้อความ</p>
-    <div id="costFreeBody"></div>
-  </section>
-
-  <section class="panel" id="costPanel">
-    <h2>฿ ค่าใช้จ่ายโดยประมาณ (ค่ายเสียเงิน)</h2>
-    <p class="hint">ใช้ AI ค่ายไหนแล้วเสียเงินเท่าไหร่ ต่อ 1 รูป ต่อ 1 กล่องข้อความ และต่อ 1 ตอน (แปลงเป็นบาทให้แล้ว)</p>
-    <div id="costBody"></div>
+  <section class="panel" id="guidePanel">
+    <h2>◈ คู่มือ</h2>
+    <p class="hint">สมัครคีย์ AI ฟรี และดูว่าใช้แล้วเสียเท่าไร · คีย์เก็บไว้ในเครื่องนี้เท่านั้น ส่งไปเฉพาะค่าย AI ที่คุณเลือก</p>
+    <div class="gtabs" id="guideTabs" role="tablist">
+      <button class="active" data-g="keys" role="tab">🔑 สมัครคีย์</button>
+      <button data-g="save" role="tab">💡 ประหยัดสุด</button>
+      <button data-g="free" role="tab">🆓 ค่ายฟรี</button>
+      <button data-g="cost" role="tab">💰 ค่าใช้จ่าย</button>
+      <button data-g="tts" role="tab">🔊 เสียงอ่าน</button>
+    </div>
+    <div class="gpane" id="guideKeys" data-g="keys"></div>
+    <div class="gpane" id="guideSave" data-g="save" hidden></div>
+    <div class="gpane" data-g="free" hidden>
+      <p class="hint">ไม่อยากเสียเงิน ใส่คีย์ฟรีของ Gemini, Groq และ OpenRouter ได้เลย ตารางนี้บอกว่าวันหนึ่งอ่านได้กี่รูป กี่กล่องข้อความ</p>
+      <div id="costFreeBody"></div>
+    </div>
+    <div class="gpane" data-g="cost" hidden>
+      <p class="hint">ใช้ AI ค่ายไหนแล้วเสียเงินเท่าไหร่ ต่อ 1 รูป ต่อ 1 กล่องข้อความ และต่อ 1 ตอน (แปลงเป็นบาทให้แล้ว)</p>
+      <div id="costBody"></div>
+    </div>
+    <div class="gpane" id="guideTts" data-g="tts" hidden></div>
   </section>
 
   <section class="panel" id="install">

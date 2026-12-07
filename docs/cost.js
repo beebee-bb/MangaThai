@@ -106,6 +106,7 @@ function renderFree() {
 
 function renderCost() {
   renderFree();
+  renderGuideSave(); renderGuideTts();
   const box = document.getElementById('costBody');
   if (!box) return;
   const rows = PRICES.map((m) => ({ m, c: costRow(m) }));
@@ -137,7 +138,136 @@ function renderCost() {
   };
   bind('costFx', 'fx'); bind('costImgs', 'imgs'); bind('costBoxes', 'boxes');
 }
+
+// ---------------------------------------------------------------------- คู่มือ: แท็บสมัครคีย์
+// ลิงก์สมัครดึงจาก PROVIDERS ใน data.js เพื่อให้ตรงกับหน้าตั้งค่าเสมอ ส่วนคำอธิบายเขียนไว้ที่นี่
+const GUIDE = [
+  { id: 'gemini', tag: 'แนะนำ', use: 'ตัวหลัก ดูภาพแล้วแปลเป็นไทย · ฟรี มีโควตารายวัน ไม่ต้องผูกบัตร', fmt: 'AIza…' },
+  { id: 'groq', tag: 'ฟรี', use: 'เร็วมาก ดูภาพได้ · ฟรี ไม่ต้องผูกบัตร แต่เพดานโทเคนต่อวันเล็ก', fmt: 'gsk_…' },
+  { id: 'openrouter', use: 'ตัวสำรองตอนค่ายอื่นเต็ม · มีรุ่นฟรี (ลงท้าย :free) ต้องตั้งรุ่นเอง', fmt: 'sk-or-…' },
+  { id: 'deepseek', tag: 'ใหม่', use: 'แปลราคาถูกมาก ดูภาพได้ · ไม่ฟรี จ่ายตามที่ใช้', fmt: 'sk- ตามด้วยตัวอักษร/เลข 32 ตัว' },
+  { id: 'claude', use: 'สำนวนไทยลื่น Haiku ถูก Sonnet แม่น · ไม่ฟรี จ่ายตามที่ใช้', fmt: 'sk-ant-…' },
+  { id: 'openai', use: 'ChatGPT (GPT) · ไม่ฟรี จ่ายตามที่ใช้', fmt: 'sk-…' },
+  { id: 'xai', use: 'Grok · ไม่ฟรี รุ่นเริ่มต้นราคาสูง ควรตั้งรุ่นที่ถูกกว่าเอง', fmt: 'xai-…' },
+  { id: 'custom', use: 'ค่ายอื่นที่ใช้รูปแบบ OpenAI · เลือกค่ายเป็น "ค่ายอื่น" แล้วใส่ลิงก์ฐานกับชื่อรุ่นเอง', fmt: '(แล้วแต่ค่าย)' }
+];
+// ---------------------------------------------------------------------- คู่มือ: แท็บประหยัดสุด + เสียงอ่าน
+const byName = (arr, re) => arr.find((x) => re.test(x.name + ' ' + (x.model || '')));
+function renderGuideSave() {
+  const box = document.getElementById('guideSave');
+  if (!box) return;
+  const fr = (re) => { const f = byName(FREE, re); return f ? freeRow(f) : null; };
+  const pr = (re) => { const m = byName(PRICES, re); return m ? costRow(m).chap : 0; };
+  const hi = [pr(/^Gemini 3\.5 Flash\s*$/), pr(/GPT/), pr(/Sonnet/)].filter((x) => x > 0);
+  const gem = fr(/Gemini.*Flash-Lite/), groq = fr(/Groq/), orf = fr(/OpenRouter.*free/);
+  const day = (r) => (r ? '~' + r.perDay.toLocaleString() + ' รูป/วัน (~' + fmtChap(r.chap) + ')' : '—');
+  const order = [
+    ['Google Gemini', 'ตั้งรุ่นของคีย์เป็น gemini-flash-lite-latest (Android: AIza…|gemini-flash-lite-latest)', 'ฟรี · ' + day(gem)],
+    ['Groq', 'ฟรี เร็วมาก ไม่ผูกบัตร', 'ฟรี · ' + day(groq)],
+    ['OpenRouter', 'ตั้งรุ่น openrouter/free หรือรุ่นที่ลงท้าย :free', 'ฟรี · ' + day(orf)],
+    ['Claude Haiku', 'ตั้งรุ่น claude-haiku-5-5 ถูกและแปลสำนวนดี', money(pr(/Haiku/)) + ' ต่อตอน'],
+    ['DeepSeek', 'ถูกมาก ดูภาพได้ นอกช่วงเร่งด่วนถูกลงอีกครึ่งหนึ่ง', money(pr(/DeepSeek/)) + ' ต่อตอน (ช่วงเร่งด่วน)'],
+    ['ตัวคุณภาพสูง (เอาไว้ท้ายสุด)', 'Gemini Flash · GPT mini · Claude Sonnet ใช้เมื่อต้องการงานละเอียดจริงๆ',
+      fmtBaht(Math.min(...hi)) + ' – ' + fmtBaht(Math.max(...hi)) + ' ต่อตอน']
+  ];
+  let h = '<h3 class="gh">ลำดับคีย์ที่แนะนำ (ใส่จากบนลงล่าง)</h3>' +
+    '<p class="hint">แอปใช้คีย์ตามลำดับ เต็มหรือใช้ไม่ได้ก็ไปตัวถัดไปเอง จึงเอาตัวฟรีไว้บนสุด แล้วค่อยตามด้วยตัวถูก และตัวแพงไว้ท้ายสุด</p>' +
+    '<div class="ctwrap"><table class="costtbl guidetbl"><thead><tr><th>#</th><th>ค่าย</th><th>วิธีตั้ง</th><th>อ่านได้ / ค่าใช้จ่าย</th></tr></thead><tbody>';
+  order.forEach((o, i) => { h += '<tr><td data-l="ลำดับ"><b>' + (i + 1) + '</b></td><td data-l="ค่าย"><b>' + o[0] + '</b></td><td data-l="วิธีตั้ง"><div>' + o[1] + '</div></td><td data-l="อ่านได้ / ค่าใช้จ่าย"><div>' + o[2] + '</div></td></tr>'; });
+  h += '</tbody></table></div>';
+
+  const freeRank = FREE.map((f) => ({ f, r: freeRow(f) })).sort((a, b) => b.r.perDay - a.r.perDay);
+  const payRank = PRICES.map((m) => ({ m, c: costRow(m) })).sort((a, b) => a.c.chap - b.c.chap);
+  h += '<div class="rankgrid"><div><h3 class="gh">ฟรีมาก → ฟรีน้อย <small>(อ่านได้ต่อวัน)</small></h3><ol class="ranklist">' +
+    freeRank.map((x) => '<li><b>' + x.f.name + '</b> ' + x.f.model + '<span>~' + x.r.perDay.toLocaleString() + ' รูป</span></li>').join('') + '</ol></div>' +
+    '<div><h3 class="gh">ถูก → แพง <small>(บาทต่อ 1 ตอน)</small></h3><ol class="ranklist">' +
+    payRank.map((x) => '<li><b>' + x.m.name + '</b><span>' + money(x.c.chap) + '</span></li>').join('') + '</ol></div></div>';
+
+  h += '<h3 class="gh">ทำยังไงให้เสียเงินน้อยที่สุด</h3><ul class="tips">' +
+    '<li><b>เอาตัวฟรีขึ้นก่อนเสมอ</b> ใส่ Gemini + Groq + OpenRouter ก่อน ค่ายเสียเงินไว้ท้ายเป็นตัวสำรอง จะเสียเงินก็ต่อเมื่อตัวฟรีเต็มหมด</li>' +
+    '<li><b>Gemini: ตั้งรุ่นเป็น Flash-Lite</b> รุ่น Flash ฟรีแค่ราว 20 ครั้ง/วัน ส่วน Flash-Lite ราว 500 ครั้ง/วัน ใส่ gemini-flash-lite-latest ในช่อง "รุ่นของคีย์นี้" (Android ใช้ <code>คีย์|รุ่น</code> ในช่องคีย์เสริม) จะไม่เปลืองโควตาไปกับรุ่น Flash (ถ้าเว้นว่างแอปจะลอง Flash ก่อนแล้วค่อยตกมา Flash-Lite เอง ฉลาดกว่าแต่โควตาน้อย)</li>' +
+    '<li><b>คีย์ Gemini หลายตัวในโปรเจกต์ Google เดียวกันใช้โควตาร่วมกัน</b> สร้างเพิ่มในโปรเจกต์เดิมไม่ได้ช่วยให้อ่านได้มากขึ้น</li>' +
+    '<li><b>ตอนที่แปลแล้ว เปิดซ้ำไม่เสียเงินอีก</b> แอปจำคำแปลของภาพเดิมไว้ในเครื่อง</li>' +
+    '<li><b>DeepSeek ถูกลงครึ่งหนึ่งนอกช่วงเร่งด่วน</b> ช่วงเร่งด่วนราคาเป็นสองเท่า ตารางด้านบนคิดราคาช่วงเร่งด่วนไว้ให้แล้ว</li>' +
+    '<li><b>ระวังโหมดคิด</b> ค่ายที่คิดก่อนตอบ (Gemini Flash, GPT, DeepSeek) จะคิดเงินโทเคนที่ใช้คิดด้วย ถ้าค่าใช้จ่ายจริงสูงกว่าตาราง ให้ลองรุ่น Lite หรือ mini</li>' +
+    '<li><b>โน้ตเรื่องและสไตล์ให้สั้น</b> ข้อความคำสั่งถูกส่งไปทุกรูป ยิ่งยาวยิ่งเสียโทเคนซ้ำทุกรูป</li>' +
+    '<li><b>OpenRouter</b> ใช้รุ่น openrouter/free หรือรุ่นที่ลงท้าย :free เท่านั้น ค่าเริ่มต้น openrouter/auto คิดเงิน และถ้าเติมเครดิต $10 ครั้งเดียวจะได้ 1,000 ครั้ง/วันถาวร (ใช้รุ่นฟรียังไม่เสียเงิน)</li>' +
+    '<li><b>ค่ายฟรีอาจเอาภาพไปปรับปรุงโมเดล</b> ไม่ควรใช้กับงานลับ ถ้ากังวลให้ใช้ค่ายเสียเงินแทน</li>' +
+    '<li><b>เสียงอ่าน:</b> ใช้เสียงในเครื่องไม่เสียเงินเลย ดูแท็บ 🔊 เสียงอ่าน</li></ul>' +
+    '<p class="hint">ตัวเลขทั้งหมดคิดจากตอนละ ' + COST.imgs + ' รูป ' + COST.boxes + ' กล่อง แก้จำนวนและอัตราแลกเปลี่ยนได้ในแท็บ 💰 ค่าใช้จ่าย</p>';
+  box.innerHTML = h;
+}
+
+// เสียงอ่าน (เฉพาะแอป Android) ราคาตรวจ ธ.ค. 2026 · 1 ตอน ≈ 4,000 ตัวอักษร ≈ 5 นาที
+const TTS_CHARS = 4000, TTS_MIN = 5;
+function renderGuideTts() {
+  const box = document.getElementById('guideTts');
+  if (!box) return;
+  const baht = (usd) => (usd === 0 ? 'ฟรี' : fmtBaht(usd));
+  const rows = [
+    ['เสียงในเครื่อง', 'ฟรี ไม่ใช้เน็ต', baht(0), 'ต้องมีเสียงภาษาไทยในเครื่อง (ตั้งค่า → ภาษาและการป้อนข้อมูล → เสียงพูด) เสียงเป็นแบบพื้นฐาน',
+      'ตัวสุดท้ายที่แอปใช้ให้เองเมื่อเสียงคลาวด์ใช้ไม่ได้'],
+    ['Gemini TTS', 'มีชั้นฟรี · เกินแล้วคิดตามเสียงที่สร้าง', baht(TTS_MIN * 60 * 25 * 10 / 1e6) + ' – ' + baht(TTS_MIN * 60 * 25 * 20 / 1e6),
+      'ใช้คีย์ Gemini (AIza…) ตัวเดียวกับตอนแปลได้ มีอารมณ์และแยกเสียงตามตัวละคร (ชาย/หญิง/กลาง) แอปลองรุ่น 3.1 Flash TTS (พรีวิว) ก่อน แล้วถอยไป 2.5 Flash TTS เมื่อเต็ม',
+      'ช่วงราคา = รุ่น 2.5 ถึง 3.1 · เสียง 1 วินาที ≈ 25 โทเคน'],
+    ['OpenAI TTS', 'เสียเงินตามเวลาเสียง ~$0.015/นาที', baht(TTS_MIN * 0.015),
+      'ใช้คีย์ OpenAI (sk-…) เสียงเสถียร แต่ไม่ฟรี', 'รุ่น gpt-4o-mini-tts'],
+    ['Google Cloud TTS', 'ฟรี 1 ล้านตัวอักษร/เดือน (Neural2, Chirp 3 HD) · Standard/WaveNet ฟรี 4 ล้าน/เดือน', baht(TTS_CHARS * 16 / 1e6) + ' – ' + baht(TTS_CHARS * 30 / 1e6),
+      'ต้องเปิด Cloud Text-to-Speech API และผูกบัตร/เปิดบิลในโปรเจกต์ Google Cloud (ใช้คีย์ AIza… ของโปรเจกต์นั้น) ฟรี 1 ล้านตัวอักษร ≈ ' + Math.floor(1e6 / TTS_CHARS) + ' ตอนต่อเดือน',
+      'ช่วงราคา = Neural2 $16 ถึง Chirp 3 HD $30 ต่อล้านตัวอักษร · แอปยังไม่ระบุชื่อเสียง Google เลือกเสียงไทยให้เอง จึงยังยืนยันไม่ได้ว่าได้ระดับไหน']
+  ];
+  let h = '<p class="hint">เสียงอ่านมีเฉพาะแอป Android (AI ⚙ → แหล่งเสียงอ่าน) ตัวเลขคิดต่อ 1 ตอน ≈ ' + TTS_CHARS.toLocaleString() + ' ตัวอักษร ≈ ' + TTS_MIN + ' นาที</p>' +
+    '<div class="ctwrap"><table class="costtbl guidetbl ttstbl"><thead><tr><th>แหล่งเสียง</th><th>ราคา</th><th>ต่อ 1 ตอน</th><th>ต้องใช้อะไร</th></tr></thead><tbody>';
+  for (const r of rows) {
+    h += '<tr><td><b>' + r[0] + '</b></td><td data-l="ราคา"><div>' + r[1] + '</div></td><td data-l="ต่อ 1 ตอน"><div><b>' + r[2] + '</b><br><small>' + r[4] + '</small></div></td>' +
+      '<td data-l="ต้องใช้อะไร"><div>' + r[3] + '</div></td></tr>';
+  }
+  h += '</tbody></table></div>' +
+    '<h3 class="gh">ลำดับเสียงที่แนะนำ (ประหยัดสุด)</h3><ol class="tips">' +
+    '<li><b>แหล่งเสียงหลัก: Gemini</b> ใช้ชั้นฟรีก่อน</li>' +
+    '<li><b>เสียงสำรอง:</b> Gemini อีกคีย์ (จากคนละโปรเจกต์ เพราะโควตาแชร์ในโปรเจกต์เดียวกัน) แล้วตามด้วย Google Cloud ที่ฟรี 1 ล้านตัวอักษร/เดือน</li>' +
+    '<li><b>OpenAI</b> ไว้ท้ายสุด เพราะไม่มีชั้นฟรี</li>' +
+    '<li><b>ถ้าหมดทุกตัว แอปอ่านที่เหลือด้วยเสียงในเครื่องให้เอง</b> ไม่ต้องตั้งอะไร</li></ol>' +
+    '<p class="hint">วิธีใส่: ที่ช่อง "คีย์เสียง" ใส่คีย์ตัวหลัก แล้วใส่ตัวสำรองในช่อง "เสียงสำรอง" บรรทัดละ 1 อัน รูปแบบ <code>ค่าย:คีย์</code> เช่น <code>gemini:AIza…</code> · <code>gcloud:AIza…</code> · <code>openai:sk-…</code> ค่ายเดียวกันใส่หลายคีย์ได้ ' +
+    'ถ้าคีย์ผิดหรือโควตาเต็มจะข้ามไปตัวถัดไป (เว้นว่างช่องคีย์เสียงก็ได้ ถ้าใส่สำรองไว้) · ราคาตรวจเมื่อ ธ.ค. 2026 Gemini TTS 3.1 ยังเป็นรุ่นพรีวิว ราคาและโควตาอาจเปลี่ยน</p>';
+  box.innerHTML = h;
+}
+
+const shortName = (n) => n.replace(/\s*\(.*\)\s*$/, '');
+function renderGuideKeys() {
+  const box = document.getElementById('guideKeys');
+  if (!box) return;
+  let h = '<div class="ctwrap"><table class="costtbl guidetbl"><thead><tr><th>ค่าย</th><th>สมัครคีย์</th><th>ใช้ทำอะไร</th><th>หน้าตาคีย์</th></tr></thead><tbody>';
+  for (const g of GUIDE) {
+    const p = (typeof PROVIDERS !== 'undefined' ? PROVIDERS : []).find((x) => x.id === g.id);
+    if (!p) continue;
+    const link = p.keyUrl ? '<a class="clink" href="' + p.keyUrl + '" target="_blank" rel="noopener">↗ ' + p.keyUrl.replace(/^https?:\/\//, '') + '</a>' : '<small>—</small>';
+    h += '<tr><td><b>' + shortName(p.name) + '</b>' + tagHtml(g.tag) + '</td><td data-l="สมัครคีย์"><div>' + link + '</div></td>' +
+      '<td data-l="ใช้ทำอะไร"><div>' + g.use + '</div></td><td data-l="หน้าตาคีย์"><code>' + g.fmt + '</code></td></tr>';
+  }
+  h += '</tbody></table></div>' +
+    '<p class="hint">ใส่คีย์แค่ครั้งเดียวหลังติดตั้ง ใส่กี่ตัวก็ได้ ไม่ต้องเลือกค่าย แอปดูจากหน้าตาคีย์ให้เอง คีย์ที่อยู่บนสุดใช้ก่อน ถ้าเต็มหรือใช้ไม่ได้จะสลับไปตัวถัดไปเอง · ' +
+    'แนะนำเริ่มจากฟรีก่อน (Gemini + Groq + OpenRouter) แล้วค่อยเพิ่มค่ายเสียเงินตัวถูกไว้เป็นตัวสำรอง · ' +
+    'ค่ายเดียวกันใส่หลายคีย์ได้ และกำหนดรุ่นต่อคีย์ได้ เช่น Haiku คู่กับ Sonnet</p>' +
+    '<p class="hint"><b>ค่ายที่ดูแล้วแต่ยังไม่ใส่ในแอป:</b> Typhoon (ฟรี ใช้รูปแบบ OpenAI แต่ให้ใช้โมเดลข้อความกับ OCR เอกสาร ไม่ใช่ตัวอ่านภาพการ์ตูนแล้วแปลในครั้งเดียว) · ' +
+    'Cloudflare Workers AI (ฟรี 10,000 neurons/วัน มีรุ่นดูภาพ แต่ต้องใส่ Account ID ในลิงก์ และยังไม่ได้ทดสอบกับแอป ลองเองได้ผ่าน "ค่ายอื่น")</p>' +
+    '<button class="primary small" id="guideOpenKeys">ใส่คีย์เลย</button>';
+  box.innerHTML = h;
+  const b = document.getElementById('guideOpenKeys');
+  if (b) b.addEventListener('click', () => { const k = document.getElementById('keyShortcut'); if (k) k.click(); });
+}
+function initGuideTabs() {
+  const tabs = document.getElementById('guideTabs');
+  if (!tabs) return;
+  tabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-g]');
+    if (!btn) return;
+    for (const x of tabs.querySelectorAll('button')) { x.classList.toggle('active', x === btn); x.setAttribute('aria-selected', x === btn ? 'true' : 'false'); }
+    for (const p of document.querySelectorAll('#guidePanel .gpane')) p.hidden = p.dataset.g !== btn.dataset.g;
+  });
+}
 (function initCost() {
   try { for (const k of ['fx', 'imgs', 'boxes']) { const v = Number(ls.get('cost_' + k, 0)); if (v > 0 || (k === 'boxes' && v === 0 && ls.get('cost_boxes', null) !== null)) COST[k] = v || COST[k]; } } catch (e) { /* ใช้ค่าเริ่มต้น */ }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', renderCost); else renderCost();
+  const startGuide = () => { renderCost(); renderGuideKeys(); initGuideTabs(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startGuide); else startGuide();
 })();
