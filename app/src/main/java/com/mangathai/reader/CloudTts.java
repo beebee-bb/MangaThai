@@ -22,12 +22,22 @@ final class CloudTts {
 
     private CloudTts() { }
 
+    /** รุ่น Gemini TTS ที่ลองตามลำดับ (3.1 Flash TTS พรีวิวมีชั้นฟรี, 2.5 เป็นรุ่นก่อนหน้า) */
+    static final String[] GEMINI_MODELS = {"gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"};
     static final String[] SOURCES = {"device", "gemini", "openai", "gcloud"};
     static final String[] SOURCE_NAMES = {"เสียงในเครื่อง (ฟรี)", "เสียง Gemini (อารมณ์ + แยกตัวละคร)", "เสียงคลาวด์ OpenAI", "เสียงคลาวด์ Google Cloud (มีเสียงไทย)"};
 
     static String sourceName(String s) {
         for (int i = 0; i < SOURCES.length; i++) if (SOURCES[i].equals(s)) return SOURCE_NAMES[i];
         return SOURCE_NAMES[0];
+    }
+
+    /** ค่ายเสียงที่ใช้ในรายการสำรอง (ไม่รวมเสียงในเครื่อง) */
+    static boolean isCloud(String s) { return "gemini".equals(s) || "openai".equals(s) || "gcloud".equals(s); }
+
+    /** ข้อผิดพลาดที่ไม่ควรลองซ้ำกับคีย์นี้อีก (คีย์ผิด/โควต้าเต็ม) */
+    static boolean isFatalKeyError(String msg) {
+        return msg != null && (msg.contains("ไม่ถูกต้อง") || msg.contains("โควต้า") || msg.contains("ยังไม่ได้ใส่คีย์"));
     }
 
     static String keyHint(String source) {
@@ -63,10 +73,18 @@ final class CloudTts {
             JSONObject body = new JSONObject()
                     .put("contents", new org.json.JSONArray().put(content))
                     .put("generationConfig", gen);
-            HttpURLConnection c = open("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + key.trim(), ua);
-            byte[] resp = send(c, body.toString());
-            String s = new String(resp, StandardCharsets.UTF_8);
-            if (c.getResponseCode() != 200) throw new IOException(err("Gemini", c.getResponseCode(), s));
+            // ลองรุ่นใหม่ก่อน ถ้าโควต้าเต็ม/ไม่พบรุ่น/คำขอไม่รองรับ ให้ลองรุ่นถัดไป (โควต้าแยกกันต่อรุ่น)
+            String s = null;
+            for (int mi = 0; mi < GEMINI_MODELS.length; mi++) {
+                HttpURLConnection c = open("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODELS[mi] + ":generateContent?key=" + key.trim(), ua);
+                byte[] resp = send(c, body.toString());
+                int code = c.getResponseCode();
+                String txt = new String(resp, StandardCharsets.UTF_8);
+                if (code == 200) { s = txt; break; }
+                boolean last = mi == GEMINI_MODELS.length - 1;
+                if (last || !(code == 404 || code == 429 || code == 400 || code == 503)) throw new IOException(err("Gemini", code, txt));
+            }
+            if (s == null) throw new IOException("Gemini ไม่ส่งเสียงกลับมา");
             JSONObject root = new JSONObject(s);
             String audio = root.getJSONArray("candidates").getJSONObject(0)
                     .getJSONObject("content").getJSONArray("parts").getJSONObject(0)

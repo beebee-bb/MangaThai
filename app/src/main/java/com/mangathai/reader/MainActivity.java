@@ -222,6 +222,14 @@ public class MainActivity extends Activity implements Engine.Callback {
         if (speakLines.length == 0) { showStatus("ไม่มีคำแปลให้อ่าน"); return; }
         String source = prefs.getString("ttsSource", "device");
         if (!"device".equals(source)) { startCloudSpeak(source); return; }
+        speakDevice(0);
+    }
+
+    /** อ่านด้วยเสียงในเครื่องตั้งแต่บรรทัดที่ from (ใช้ทั้งโหมดปกติ และเป็นตัวสำรองเมื่อเสียงคลาวด์ใช้ไม่ได้) */
+    private int speakFrom = 0;
+
+    private void speakDevice(int from) {
+        speakFrom = Math.max(0, from);
         if (tts == null) {
             showStatus("กำลังเตรียมเสียงอ่าน…");
             tts = new TextToSpeech(this, status -> {
@@ -262,10 +270,12 @@ public class MainActivity extends Activity implements Engine.Callback {
         float rate = prefs.getInt("ttsRate", 10) / 10f;     // 1.0 = ปกติ
         tts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
         tts.stop();
-        for (int i = 0; i < speakLines.length; i++) {
+        boolean first = true;
+        for (int i = speakFrom; i < speakLines.length; i++) {
             String t = speakLines[i];
             if (t == null || t.trim().isEmpty()) continue;
-            tts.speak(t, i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, String.valueOf(i));
+            tts.speak(t, first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, String.valueOf(i));
+            first = false;
         }
     }
 
@@ -273,32 +283,71 @@ public class MainActivity extends Activity implements Engine.Callback {
         return s == null || s.isEmpty() ? def : s.charAt(0);
     }
 
-    // เสียงคลาวด์: โหลดเสียงทีละบรรทัดแล้วเล่นต่อกัน รอให้เล่นจบก่อนค่อยโหลดบรรทัดถัดไป
-    private void startCloudSpeak(String source) {
+    /**
+     * รายการเสียงคลาวด์ที่จะลองตามลำดับ: ตัวหลัก (แหล่งเสียง + คีย์เสียง) แล้วตามด้วยรายการสำรอง "ค่าย:คีย์" บรรทัดละอัน
+     * ค่ายที่ใช้ได้: gemini, openai, gcloud (ค่ายเดียวกันใส่หลายคีย์ได้)
+     */
+    private java.util.List<String[]> ttsChain(String source) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
         String key = prefs.getString("ttsKey", "").trim();
         if (key.isEmpty() && "openai".equals(source)) key = prefs.getString("key:openai", "").trim();
         if (key.isEmpty() && "gemini".equals(source)) key = prefs.getString("key:gemini", "").trim();
-        if (key.isEmpty()) {
+        if (CloudTts.isCloud(source) && !key.isEmpty()) out.add(new String[]{source, key});
+        for (String line : prefs.getString("ttsExtra", "").split("\\r?\\n")) {
+            String l = line.trim();
+            int colon = l.indexOf(':');
+            if (colon <= 0) continue;
+            String src = l.substring(0, colon).trim().toLowerCase(java.util.Locale.US);
+            String k = l.substring(colon + 1).trim();
+            if (CloudTts.isCloud(src) && !k.isEmpty()) out.add(new String[]{src, k});
+        }
+        return out;
+    }
+
+    // เสียงคลาวด์: โหลดเสียงทีละบรรทัดแล้วเล่นต่อกัน รอให้เล่นจบก่อนค่อยโหลดบรรทัดถัดไป
+    // ถ้าคีย์/โควต้าของตัวแรกใช้ไม่ได้ จะสลับไปตัวถัดไปในรายการ และถ้าหมดทุกตัวจะอ่านที่เหลือด้วยเสียงในเครื่อง
+    private void startCloudSpeak(String source) {
+        final java.util.List<String[]> chain = ttsChain(source);
+        if (chain.isEmpty()) {
             showStatus("ใส่คีย์เสียงคลาวด์ก่อน (AI ⚙ → แหล่งเสียงอ่าน)");
             js("window.__mtt&&__mtt.speakEnded()");
             return;
         }
-        final String fkey = key;
         speakCancel = false;
         showStatus("กำลังโหลดเสียงคลาวด์…");
         new Thread(() -> {
+            final boolean[] dead = new boolean[chain.size()];
+            int cur = 0;
             for (int i = 0; i < speakLines.length && !speakCancel; i++) {
                 String t = speakLines[i];
                 if (t == null || t.trim().isEmpty()) continue;
-                byte[] mp3;
-                try {
-                    mp3 = CloudTts.synth(source, fkey, t, i < speakGenders.length ? speakGenders[i] : 'f', engine.userAgent);
-                } catch (IOException e) {
-                    final String msg = e.getMessage();
-                    ui.post(() -> showStatus("เสียงคลาวด์: " + msg));
-                    break;
+                byte[] mp3 = null;
+                String lastMsg = "";
+                boolean got = false;
+                for (int tries = 0; tries < chain.size() && !got && !speakCancel; tries++) {
+                    int j = (cur + tries) % chain.size();
+                    if (dead[j]) continue;
+                    try {
+                        mp3 = CloudTts.synth(chain.get(j)[0], chain.get(j)[1], t, i < speakGenders.length ? speakGenders[i] : 'f', engine.userAgent);
+                        got = true;
+                        cur = j;
+                    } catch (IOException e) {
+                        lastMsg = e.getMessage() == null ? "" : e.getMessage();
+                        if (CloudTts.isFatalKeyError(lastMsg)) dead[j] = true;   // คีย์ผิด/โควต้าเต็ม ข้ามตัวนี้ไปเลย
+                    }
                 }
-                if (mp3 == null || mp3.length == 0 || speakCancel) continue;
+                if (speakCancel) break;
+                if (!got) {
+                    // ทุกตัวใช้ไม่ได้: อ่านบรรทัดที่เหลือด้วยเสียงในเครื่องแทน
+                    final int from = i;
+                    final String msg = lastMsg;
+                    ui.post(() -> {
+                        showStatus("เสียงคลาวด์ใช้ไม่ได้" + (msg.isEmpty() ? "" : " (" + msg + ")") + " ใช้เสียงในเครื่องแทน");
+                        speakDevice(from);
+                    });
+                    return;
+                }
+                if (mp3 == null || mp3.length == 0) continue;
                 File f = new File(getCacheDir(), "tts" + (i & 1) + ".mp3");
                 try (FileOutputStream os = new FileOutputStream(f)) { os.write(mp3); } catch (IOException e) { continue; }
                 java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
@@ -791,14 +840,28 @@ public class MainActivity extends Activity implements Engine.Callback {
         return !key.isEmpty();
     }
 
-    /** คีย์สำรองเพิ่มเติม (บรรทัดละคีย์ ค่ายตรวจจากรูปแบบคีย์) ใช้ต่อเมื่อคีย์ก่อนหน้าโควต้าหมด */
+    /**
+     * คีย์สำรองเพิ่มเติม (บรรทัดละคีย์ ค่ายตรวจจากรูปแบบคีย์) ใช้ต่อเมื่อคีย์ก่อนหน้าโควต้าหมด
+     * รูปแบบบรรทัด: คีย์  หรือ  คีย์|รุ่น  หรือ  ค่าย:คีย์|รุ่น (ระบุค่ายเองได้ เช่น custom:xxx|ชื่อรุ่น)
+     * คืน {ค่าย, คีย์, รุ่น หรือ ""}
+     */
     private java.util.List<String[]> extraKeys() {
         java.util.List<String[]> out = new java.util.ArrayList<>();
         for (String line : prefs.getString("keyExtra", "").split("\\r?\\n")) {
             String k = line.trim();
             if (k.isEmpty()) continue;
-            String p = Ai.detectProvider(k);
-            if (!p.isEmpty()) out.add(new String[]{p, k});
+            String model = "";
+            int bar = k.indexOf('|');
+            if (bar >= 0) { model = k.substring(bar + 1).trim(); k = k.substring(0, bar).trim(); }
+            String p = "";
+            int colon = k.indexOf(':');
+            if (colon > 0) {
+                String head = k.substring(0, colon).trim().toLowerCase(java.util.Locale.US);
+                for (String id : Ai.PROVIDERS) if (id.equals(head)) { p = id; k = k.substring(colon + 1).trim(); break; }
+            }
+            if (k.isEmpty()) continue;
+            if (p.isEmpty()) p = Ai.detectProvider(k);
+            if (!p.isEmpty()) out.add(new String[]{p, k, model});
         }
         return out;
     }
@@ -950,7 +1013,7 @@ public class MainActivity extends Activity implements Engine.Callback {
             for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
                 if (k.startsWith("prog:")) continue;                      // ตำแหน่งอ่านค้าง ไม่ต้องสำรอง เยอะและไม่สำคัญ
-                if (!backupWithKeys && (k.startsWith("key:") || k.equals("keyExtra") || k.equals("syncKey") || k.equals("proxyKey"))) continue;
+                if (!backupWithKeys && (k.startsWith("key:") || k.equals("keyExtra") || k.equals("ttsKey") || k.equals("ttsExtra") || k.equals("syncKey") || k.equals("proxyKey"))) continue;
                 Object v = e.getValue();
                 if (v instanceof Boolean) data.put(k, ((Boolean) v));
                 else if (v instanceof Integer) data.put(k, ((Integer) v));
@@ -1331,8 +1394,10 @@ public class MainActivity extends Activity implements Engine.Callback {
 
         box.addView(failover);
         box.addView(label("คีย์สำรองเพิ่มเติม (ไม่บังคับ)"));
-        box.addView(hint("วางคีย์เพิ่มได้ บรรทัดละ 1 คีย์ แอปดูค่ายจากรูปแบบคีย์ให้เอง (AIza… = Gemini, sk-ant-… = Claude, sk-… = OpenAI) "
-                + "ถ้าคีย์ข้างบนโควต้าหมดจะลองคีย์เหล่านี้ตามลำดับก่อนใช้ Google แปล"));
+        box.addView(hint("วางคีย์เพิ่มได้ บรรทัดละ 1 คีย์ แอปดูค่ายจากรูปแบบคีย์ให้เอง (AIza… = Gemini, gsk_… = Groq, sk-or-… = OpenRouter, sk-ant-… = Claude, xai-… = Grok, sk-…32 ตัว = DeepSeek, sk-… = OpenAI) "
+                + "ถ้าคีย์ข้างบนโควต้าหมดจะลองคีย์เหล่านี้ตามลำดับก่อนใช้ Google แปล\n"
+                + "ระบุรุ่นเฉพาะคีย์ได้ด้วย | เช่น sk-ant-xxx|claude-haiku-5-5 (ใช้ค่ายเดียวกันหลายรุ่นคู่กันได้) "
+                + "ถ้าแอปเดาค่ายไม่ได้ ใส่ชื่อค่ายนำหน้า เช่น custom:คีย์|รุ่น"));
         EditText extraKeysF = field(prefs.getString("keyExtra", ""), true);
         extraKeysF.setHint("AIza…\nAIza…");
         extraKeysF.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
@@ -1402,11 +1467,20 @@ public class MainActivity extends Activity implements Engine.Callback {
         final EditText ttsKey = field(prefs.getString("ttsKey", ""), false);
         ttsKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         box.addView(ttsKey);
+        final TextView ttsExtraHint = hint("เสียงสำรอง (ไม่บังคับ) บรรทัดละ 1 อัน รูปแบบ ค่าย:คีย์ เช่น gemini:AIza… หรือ gcloud:AIza… หรือ openai:sk-… "
+                + "ค่ายเดียวกันใส่หลายคีย์ได้ ถ้าตัวแรกโควต้าเต็ม/คีย์ผิด จะสลับไปตัวถัดไป และถ้าหมดทุกตัวจะอ่านต่อด้วยเสียงในเครื่อง");
+        box.addView(ttsExtraHint);
+        final EditText ttsExtra = field(prefs.getString("ttsExtra", ""), true);
+        ttsExtra.setHint("gemini:AIza…\ngcloud:AIza…");
+        ttsExtra.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        box.addView(ttsExtra);
         Runnable showTtsKey = () -> {
             String src = CloudTts.SOURCES[srcSpin.getSelectedItemPosition()];
             boolean cloud = !"device".equals(src);
             ttsKeyHint.setVisibility(cloud ? View.VISIBLE : View.GONE);
             ttsKey.setVisibility(cloud ? View.VISIBLE : View.GONE);
+            ttsExtraHint.setVisibility(cloud ? View.VISIBLE : View.GONE);
+            ttsExtra.setVisibility(cloud ? View.VISIBLE : View.GONE);
             if (cloud) ttsKeyHint.setText(CloudTts.keyHint(src));
         };
         showTtsKey.run();
@@ -1550,6 +1624,7 @@ public class MainActivity extends Activity implements Engine.Callback {
                     e.putInt("ttsRate", rateVals[rateSpin.getSelectedItemPosition()]);
                     e.putString("ttsSource", CloudTts.SOURCES[srcSpin.getSelectedItemPosition()]);
                     e.putString("ttsKey", ttsKey.getText().toString().trim());
+                    e.putString("ttsExtra", ttsExtra.getText().toString().trim());
                     e.putBoolean("mascotOn", mascotCb.isChecked());
                     e.putInt("mascotSize", mSizeSpin.getSelectedItemPosition());
                     e.putString("mascotCorner", mCornerSpin.getSelectedItemPosition() == 1 ? "left" : "right");
@@ -2074,9 +2149,10 @@ public class MainActivity extends Activity implements Engine.Callback {
                 eps.add(new Ai.Endpoint(p, e.key, Ai.GEMINI_LITE, ""));
         }
         for (String[] x : extraKeys()) {
-            Ai.Endpoint e = new Ai.Endpoint(x[0], x[1], prefs.getString("model:" + x[0], ""), prefs.getString("base:" + x[0], ""));
+            boolean own = !x[2].isEmpty();   // ระบุรุ่นเฉพาะคีย์นี้
+            Ai.Endpoint e = new Ai.Endpoint(x[0], x[1], own ? x[2] : prefs.getString("model:" + x[0], ""), prefs.getString("base:" + x[0], ""));
             eps.add(e);
-            if (x[0].equals("gemini") && !e.model.equals(Ai.GEMINI_LITE))
+            if (!own && x[0].equals("gemini") && !e.model.equals(Ai.GEMINI_LITE))
                 eps.add(new Ai.Endpoint(x[0], x[1], Ai.GEMINI_LITE, ""));
         }
         c.endpoints = Ai.dedupe(eps);

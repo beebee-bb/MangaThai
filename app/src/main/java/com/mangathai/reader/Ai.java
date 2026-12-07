@@ -148,9 +148,9 @@ final class Ai {
     };
 
     // ------------------------------------------------------------------ ค่าย AI
-    static final String[] PROVIDERS = {"gemini", "openai", "claude", "openrouter", "groq", "xai", "custom"};
+    static final String[] PROVIDERS = {"gemini", "openai", "claude", "openrouter", "deepseek", "groq", "xai", "custom"};
     static final String[] PROVIDER_NAMES = {"Google Gemini (มีโควต้าฟรี)", "OpenAI (ChatGPT)", "Anthropic Claude",
-            "OpenRouter (รวมหลายค่ายในคีย์เดียว)", "Groq (ฟรี เร็วมาก)", "xAI Grok", "ค่ายอื่น (รูปแบบ OpenAI)"};
+            "OpenRouter (รวมหลายค่ายในคีย์เดียว)", "DeepSeek (ถูกมาก ดูภาพได้)", "Groq (ฟรี เร็วมาก)", "xAI Grok", "ค่ายอื่น (รูปแบบ OpenAI)"};
     static final String GEMINI_LITE = "gemini-flash-lite-latest";
 
     static String providerName(String p) {
@@ -163,6 +163,7 @@ final class Ai {
             case "openai": return "gpt-5.4-mini";
             case "claude": return "claude-sonnet-5-5";
             case "openrouter": return "openrouter/auto";
+            case "deepseek": return "deepseek-flash";
             case "groq": return "qwen/qwen3.8-27b";
             case "xai": return "grok-4.7";
             case "custom": return "";
@@ -174,6 +175,7 @@ final class Ai {
         switch (p) {
             case "openai": return "https://api.openai.com/v1";
             case "openrouter": return "https://openrouter.ai/api/v1";
+            case "deepseek": return "https://api.deepseek.com";
             case "groq": return "https://api.groq.com/openai/v1";
             case "xai": return "https://api.x.ai/v1";
             default: return "";
@@ -185,6 +187,7 @@ final class Ai {
             case "openai": return "https://platform.openai.com/api-keys";
             case "claude": return "https://console.anthropic.com/settings/keys";
             case "openrouter": return "https://openrouter.ai/keys";
+            case "deepseek": return "https://platform.deepseek.com/api_keys";
             case "groq": return "https://console.groq.com/keys";
             case "xai": return "https://console.x.ai";
             case "custom": return null;
@@ -691,6 +694,7 @@ final class Ai {
         if (key.startsWith("sk-or-")) return "openrouter";
         if (key.startsWith("xai-")) return "xai";
         if (key.startsWith("gsk_")) return "groq";
+        if (key.matches("sk-[0-9a-f]{32}")) return "deepseek";   // DeepSeek = sk- + hex 32 ตัว
         if (key.startsWith("sk-")) return "openai";
         return "";
     }
