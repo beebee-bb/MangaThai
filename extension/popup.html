@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { width: 380px; margin: 0; padding: 0 0 16px; font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; font-size: 14px;
+    background: radial-gradient(ellipse at top, #49091f, #10070d 70%); color: #ffe9ee; }
+  .hero { position: relative; height: 112px; background: url(icons/hero.webp) center 30%/cover; border-bottom: 1px solid #ad6570;
+    -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+  .logo { position: absolute; left: 14px; bottom: 6px; font: bold italic 26px Georgia, serif; text-shadow: 0 0 14px #ff174d, 0 2px 6px #000; margin: 0; }
+  .logo i { color: #ff2858; }
+  .pet { position: absolute; right: 8px; bottom: -6px; width: 64px; filter: drop-shadow(0 4px 8px #000a); }
+  .body { padding: 6px 14px 0; }
+  h2 { font-size: 14px; color: #ffc0ca; margin: 14px 0 4px; }
+  label { display: block; font-size: 12.5px; margin: 10px 0 3px; color: #eeb5b9; }
+  select, input[type=text], input[type=password], textarea {
+    width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid #94445a; background: #1b1019; color: #fff; font: inherit; font-size: 13px; }
+  select option { background: #1b1019; }
+  textarea { resize: vertical; min-height: 44px; }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; color: #f3dfe5; }
+  .chk input { width: 16px; height: 16px; accent-color: #ff2858; margin: 0; }
+  .chk label { margin: 0; color: inherit; font-size: inherit; }
+  .hint { font-size: 11.5px; color: #c99ba8; margin: 4px 0; line-height: 1.45; }
+  a { color: #ff9fb0; }
+  /* คีย์หลายอัน */
+  .keyrow { display: grid; grid-template-columns: 18px 1fr 84px 26px 26px 26px; gap: 4px; align-items: center; margin: 6px 0 0; }
+  .keyrow .n { color: #ff2858; font-weight: 700; text-align: center; }
+  .keyrow input, .keyrow select { padding: 6px 7px; font-size: 12px; min-width: 0; }
+  .keyrow button { padding: 5px 0; border-radius: 8px; border: 1px solid #94445a; background: #1b1019; color: #ffb3c1; font-size: 13px; cursor: pointer; }
+  .keyrow .tag { grid-column: 2 / -1; font-size: 11px; color: #c99ba8; margin: -1px 0 2px; }
+  .keyrow .tag.ok { color: #7fe3a0; } .keyrow .tag.bad { color: #ffb36b; }
+  #addKey { margin-top: 6px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(224,46,78,.45); background: rgba(224,46,78,.12); color: #ffb3c1; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 16px; }
+  .btns button { flex: 1; padding: 10px; border-radius: 12px; font: 700 14px inherit; cursor: pointer; color: #fff; }
+  #save { background: linear-gradient(#ff335c, #970021); border: 2px solid #ff9da7; box-shadow: 0 0 14px #ff174d88; }
+  #go { background: #2a1420; color: #ffb3c1; border: 1px solid #b3233b; }
+</style>
+</head>
+<body>
+  <div class="hero">
+    <h1 class="logo">Manga<i>Thai</i></h1>
+    <img class="pet" src="icons/mascot.png" alt="">
+  </div>
+  <div class="body">
+    <h2>✦ คีย์ AI (ใส่ได้หลายอัน)</h2>
+    <div class="hint">วางคีย์ตามลำดับที่อยากใช้ ระบบดูค่ายจากรูปแบบคีย์ให้เอง ถ้าคีย์แรกโควต้าหมดจะข้ามไปคีย์ถัดไปอัตโนมัติ <a href="https://aistudio.google.com/apikey" target="_blank">ขอคีย์ Gemini ฟรี</a></div>
+    <div id="keyRows"></div>
+    <button id="addKey">＋ เพิ่มช่อง API Key</button>
+    <div class="hint">คีย์เก็บในเครื่องคุณเท่านั้น ไม่ส่งไปไหนนอกจากค่าย AI ที่ใช้</div>
+    <div class="chk"><input type="checkbox" id="failover" checked><label for="failover">คีย์แรกใช้ไม่ได้ให้ลองคีย์ถัดไปอัตโนมัติ</label></div>
+
+    <h2>✍ สำนวน</h2>
+    <label>แนวเรื่อง</label>
+    <select id="genre"></select>
+    <label>สไตล์การแปล</label>
+    <select id="style"></select>
+    <label>ฟอนต์คำแปล</label>
+    <select id="font"></select>
+
+    <div class="chk"><input type="checkbox" id="strict"><label for="strict">บังคับสำนวนเข้ม (ห้ามคำที่ไม่เข้าแนว)</label></div>
+    <div class="chk"><input type="checkbox" id="sfx" checked><label for="sfx">แปลเอฟเฟกต์เสียง (ตูม/ฟิ้ว/แกรก)</label></div>
+    <div class="chk"><input type="checkbox" id="auto"><label for="auto">แปลอัตโนมัติเมื่อเปิดหน้าการ์ตูน</label></div>
+    <div class="chk"><input type="checkbox" id="fab" checked><label for="fab">แสดงปุ่มลอยบนหน้าเว็บ</label></div>
+
+    <label>บันทึกเรื่อง/ตัวละคร (ช่วยให้แปลต่อเนื่อง) — ไม่บังคับ</label>
+    <textarea id="notes" placeholder="เช่น พระเอกชื่อ... เรียกตัวเองว่าข้า"></textarea>
+
+    <div class="btns">
+      <button id="go">แปลหน้านี้</button>
+      <button id="save">บันทึก</button>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

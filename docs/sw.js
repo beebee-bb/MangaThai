@@ -1,6 +1,9 @@
 // ตัวช่วยให้เว็บแอปติดตั้งได้ เปิดได้แม้เน็ตช้า และรับภาพ/ลิงก์ที่แชร์มาจากแอปอื่น
-const CACHE = 'mtt-shell-v1';
-const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon.svg'];
+const CACHE = 'mtt-shell-v5';
+const SHELL = ['./', './index.html', './style.css', './data.js', './zip.js', './core.js', './cost.js', './paint.js', './engine.js', './ui.js', './reader.js', './app.js',
+  './mascot-engine.js', './hero.webp', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon.svg',
+  './mascot/sticker_06.png', './mascot/sticker_07.png', './mascot/sticker_08.png', './mascot/sticker_10.png',
+  './mascot/sticker_11.png', './mascot/sticker_22.png', './mascot/sticker_24.png', './mascot/sticker_25.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

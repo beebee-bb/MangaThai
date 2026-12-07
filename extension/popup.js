@@ -1,0 +1,105 @@
+/* MangaThai popup — ตั้งค่าและสั่งแปล (ใช้ GENRES/PROVIDERS/STYLES จาก engine.js) */
+'use strict';
+var FONT_OPTS = [
+  ['itim', 'การ์ตูน (Itim)'], ['mali', 'ลายมือ (Mali)'], ['default', 'มาตรฐาน'],
+  ['sarabun', 'อ่านง่าย (Sarabun)'], ['kanit', 'โมเดิร์นหนา (Kanit)'], ['mitr', 'นุ่ม (Mitr)'],
+  ['charm', 'ลายมือจีน (Charmonman)']
+];
+var $ = function (id) { return document.getElementById(id); };
+function opt(sel, val, txt) { var o = document.createElement('option'); o.value = val; o.textContent = txt; sel.appendChild(o); }
+
+GENRES.forEach(function (g) { opt($('genre'), g.code, g.name); });
+STYLES.forEach(function (s) { opt($('style'), s[0], s[1]); });
+FONT_OPTS.forEach(function (f) { opt($('font'), f[0], f[1]); });
+
+var store = {}, keys = [];
+
+chrome.storage.local.get(null, function (s) {
+  store = s || {};
+  $('genre').value = s.genre || 'auto';
+  $('style').value = s.style || 'natural';
+  $('font').value = s.font || 'itim';
+  $('strict').checked = !!s.strict;
+  $('sfx').checked = s.sfx !== false;
+  $('failover').checked = s.failover !== false;
+  $('auto').checked = !!s.auto;
+  $('fab').checked = s.fab !== false;
+  $('notes').value = s.notes || '';
+  // คีย์หลายอัน (ย้ายจากรุ่นเก่าที่เก็บแยกตามค่าย)
+  if (Array.isArray(s.keys)) keys = s.keys.map(function (e) { return { k: e.k || '', p: e.p || '' }; });
+  else {
+    var prim = s.provider || 'gemini';
+    [prim].concat(PROVIDERS.map(function (p) { return p.id; }).filter(function (id) { return id !== prim; })).forEach(function (id) {
+      if ((s['key_' + id] || '').trim()) keys.push({ k: s['key_' + id].trim(), p: id });
+    });
+  }
+  if (!keys.length) keys.push({ k: '', p: '' });
+  drawKeys();
+});
+
+function tagFor(e) {
+  var id = e.p || detectProvider(e.k);
+  if (!(e.k || '').trim()) return ['ยังไม่ได้ใส่คีย์', ''];
+  if (!id) return ['ไม่รู้จักรูปแบบคีย์ เลือกค่ายเอง', 'bad'];
+  var pv = PROVIDERS.find(function (p) { return p.id === id; });
+  return ['✓ ' + pv.name.replace(/ \(.*\)$/, '') + (e.p ? ' (เลือกเอง)' : ''), 'ok'];
+}
+function drawKeys() {
+  var box = $('keyRows');
+  box.textContent = '';
+  keys.forEach(function (e, i) {
+    var row = document.createElement('div'); row.className = 'keyrow';
+    var n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1; n.title = i === 0 ? 'คีย์หลัก' : 'คีย์สำรอง';
+    var input = document.createElement('input'); input.type = 'password'; input.autocomplete = 'off'; input.spellcheck = false;
+    input.placeholder = i === 0 ? 'API Key หลัก' : 'API Key สำรอง'; input.value = e.k;
+    var tag = document.createElement('div');
+    function upd() { var t = tagFor(e); tag.className = 'tag ' + t[1]; tag.textContent = t[0]; }
+    input.addEventListener('input', function () { e.k = input.value.trim(); upd(); });
+    var sel = document.createElement('select'); sel.title = 'ค่ายของคีย์นี้';
+    opt(sel, '', 'อัตโนมัติ');
+    PROVIDERS.forEach(function (p) { opt(sel, p.id, p.name.replace(/ \(.*\)$/, '')); });
+    sel.value = e.p || '';
+    sel.addEventListener('change', function () { e.p = sel.value; upd(); });
+    function btn(txt, title, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = title; b.addEventListener('click', fn); return b; }
+    row.appendChild(n); row.appendChild(input); row.appendChild(sel);
+    row.appendChild(btn('👁', 'แสดง/ซ่อนคีย์', function () { input.type = input.type === 'password' ? 'text' : 'password'; }));
+    row.appendChild(btn('↑', 'เลื่อนขึ้น (ลองก่อน)', function () { if (i > 0) { var t = keys[i - 1]; keys[i - 1] = keys[i]; keys[i] = t; drawKeys(); } }));
+    row.appendChild(btn('×', 'ลบ', function () { keys.splice(i, 1); if (!keys.length) keys.push({ k: '', p: '' }); drawKeys(); }));
+    upd();
+    row.appendChild(tag);
+    box.appendChild(row);
+  });
+}
+$('addKey').addEventListener('click', function () {
+  keys.push({ k: '', p: '' }); drawKeys();
+  var ins = $('keyRows').querySelectorAll('input'); ins[ins.length - 1].focus();
+});
+
+function save(cb) {
+  store.keys = keys.map(function (e) { return { k: (e.k || '').trim(), p: e.p || '' }; }).filter(function (e) { return e.k; });
+  store.genre = $('genre').value;
+  store.style = $('style').value;
+  store.font = $('font').value;
+  store.strict = $('strict').checked;
+  store.sfx = $('sfx').checked;
+  store.failover = $('failover').checked;
+  store.auto = $('auto').checked;
+  store.fab = $('fab').checked;
+  store.notes = $('notes').value;
+  chrome.storage.local.set(store, function () {
+    // แจ้ง content ให้รับค่าใหม่ (ฟอนต์ ฯลฯ)
+    chrome.tabs.query({ active: true, currentWindow: true }, function (t) {
+      if (t[0]) try { chrome.tabs.sendMessage(t[0].id, { type: 'cfg', cfg: { font: store.font, auto: store.auto, fab: store.fab } }, function () { void chrome.runtime.lastError; }); } catch (e) {}
+    });
+    if (cb) cb();
+  });
+}
+$('save').addEventListener('click', function () { save(function () { window.close(); }); });
+$('go').addEventListener('click', function () {
+  save(function () {
+    chrome.tabs.query({ active: true, currentWindow: true }, function (t) {
+      if (t[0]) chrome.tabs.sendMessage(t[0].id, { type: 'translatePage' });
+      window.close();
+    });
+  });
+});

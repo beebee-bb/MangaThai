@@ -3,226 +3,356 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#3b5bdb">
-<title>MangaThai อ่านการ์ตูนแปลไทย</title>
+<meta name="theme-color" content="#1a0a12">
+<meta name="description" content="อ่านการ์ตูนแปลไทย: AI ดูภาพ อ่านตัวอักษร แปล แล้ววาดภาษาไทยลงในช่องคำพูดแทนของเดิม">
+<title>MangaThai • อ่านการ์ตูนแปลไทย</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
-<style>
-  :root { --blue:#3b5bdb; --bg:#f4f5f7; --card:#fff; --text:#1f2328; --muted:#6b7280; }
-  * { box-sizing:border-box; }
-  html,body { margin:0; padding:0; background:var(--bg); color:var(--text);
-    font-family:'Noto Sans Thai',sans-serif; -webkit-tap-highlight-color:transparent; }
-  button,select,input,textarea { font:inherit; }
-  .hidden { display:none !important; }
-  a { color:var(--blue); }
-
-  /* หน้าแรก */
-  #home { max-width:640px; margin:0 auto; padding:14px 14px 40px; }
-  h1 { font-size:22px; margin:6px 0 2px; color:var(--blue); }
-  .sub { color:var(--muted); margin:0 0 12px; font-size:14px; }
-  .card { background:var(--card); border-radius:14px; padding:14px; margin:12px 0; box-shadow:0 1px 3px rgba(0,0,0,.08); }
-  .card h2 { font-size:16px; margin:0 0 8px; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .row > * { flex:1 1 auto; }
-  input[type=text],input[type=url],input[type=password],select,textarea {
-    width:100%; padding:10px 12px; border:1px solid #d0d4da; border-radius:10px; background:#fff; }
-  textarea { min-height:84px; resize:vertical; }
-  .btn { border:0; border-radius:22px; padding:10px 16px; background:var(--blue); color:#fff; font-weight:600; cursor:pointer; flex:0 0 auto; }
-  .btn.grey { background:#868e96; }
-  .btn.ghost { background:#e7ebff; color:var(--blue); }
-  .btn.big { width:100%; padding:14px; font-size:17px; }
-  .note { font-size:13px; color:var(--muted); margin:6px 0 0; line-height:1.5; }
-  label.chk { display:flex; gap:8px; align-items:center; margin:8px 0; font-size:15px; }
-  label.chk input { width:20px; height:20px; }
-  .lbl { font-size:14px; margin:10px 0 4px; color:#333; }
-  .hist { display:flex; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid #eee; cursor:pointer; }
-  .hist:last-child { border-bottom:0; }
-  .hist b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .hist small { color:var(--muted); white-space:nowrap; }
-  footer { text-align:center; color:var(--muted); font-size:13px; margin-top:22px; }
-
-  /* หน้าอ่าน */
-  #reader { position:fixed; inset:0; background:#111; display:flex; flex-direction:column; }
-  #bar { flex:0 0 auto; display:flex; gap:6px; align-items:center; padding:8px; background:#1d1f24; color:#fff;
-    overflow-x:auto; padding-top:max(8px, env(safe-area-inset-top)); }
-  #bar .btn { padding:8px 12px; font-size:14px; white-space:nowrap; }
-  #bar .info { color:#ccc; font-size:13px; white-space:nowrap; margin:0 4px; }
-  #reader.full #bar { display:none; }
-  #pages { flex:1 1 auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
-  #pages.v { overflow-y:auto; overflow-x:hidden; }
-  #pages.v .page { position:relative; max-width:1000px; margin:0 auto; }
-  #pages.v .page img { display:block; width:100%; height:auto; min-height:120px; }
-  #pages.h, #pages.hr { display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; }
-  #pages.hr { direction:rtl; }
-  #pages.h .page, #pages.hr .page { position:relative; flex:0 0 100%; height:100%; display:flex; align-items:center;
-    justify-content:center; scroll-snap-align:start; direction:ltr; }
-  #pages.h .page img, #pages.hr .page img { max-width:100%; max-height:100%; }
-  .badge { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.6); color:#fff; font-size:12px; padding:3px 8px;
-    border-radius:10px; pointer-events:none; }
-  .badge.err { background:#c92a2a; pointer-events:auto; }
-  .badge.ok { display:none; }
-  .end { color:#ddd; text-align:center; padding:40px 16px 90px; }
-  #pages.h .end, #pages.hr .end { flex:0 0 100%; display:flex; flex-direction:column; justify-content:center;
-    align-items:center; scroll-snap-align:start; direction:ltr; }
-  #toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:rgba(20,20,20,.92); color:#fff;
-    padding:10px 16px; border-radius:12px; font-size:14px; max-width:92vw; z-index:50; text-align:center; }
-
-  /* หน้าตั้งค่า */
-  dialog { border:0; border-radius:16px; padding:0; width:min(560px,94vw); max-height:90vh; }
-  dialog::backdrop { background:rgba(0,0,0,.45); }
-  .dlg { padding:16px 18px; overflow-y:auto; max-height:calc(90vh - 64px); }
-  .dlg h3 { margin:0 0 6px; }
-  .dlg-foot { display:flex; gap:8px; justify-content:flex-end; padding:10px 16px; border-top:1px solid #eee; }
-  hr { border:0; border-top:1px solid #eee; margin:14px 0; }
-</style>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&family=Itim&family=Mali:wght@600&family=Sarabun:wght@700&family=Kanit:wght@500&family=Mitr:wght@500&family=Charmonman:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<div id="home">
-  <h1>📚 MangaThai</h1>
-  <p class="sub">อ่านการ์ตูนแปลไทย: AI ดูภาพ อ่านตัวอักษร แปล แล้ววาดภาษาไทยลงในช่องคำพูดแทนของเดิม</p>
+<!-- ============================================================ เมนู (มือถือ = แถบล่าง) -->
+<aside id="side">
+  <h1 class="logo">Manga<i>Thai</i></h1>
+  <nav id="nav">
+    <button data-go="home" class="active"><span>⌂</span><b>หน้าหลัก</b></button>
+    <button data-go="library"><span>▤</span><b>คลังหนังสือ</b></button>
+    <button data-go="history"><span>◷</span><b>อ่านล่าสุด</b></button>
+    <button data-go="install"><span>↓</span><b>ดาวน์โหลด</b></button>
+    <button data-go="settings"><span>⚙</span><b>ตั้งค่า AI</b></button>
+  </nav>
+</aside>
 
-  <div class="card">
-    <h2>🔗 เปิดตอนจากลิงก์</h2>
-    <div class="row">
-      <input id="url" type="url" placeholder="วางลิงก์ตอนการ์ตูน เช่น https://…/chapter-12" autocomplete="off">
-      <button class="btn" id="btnOpen">เปิด</button>
+<!-- ============================================================ หน้าแรก -->
+<main id="home">
+  <header class="top">
+    <span class="edition">✦ BLOOD MOON EDITION</span>
+    <button id="btnSettings" class="ghost">⚙ ตั้งค่า</button>
+  </header>
+
+  <section class="hero">
+    <div class="art" aria-hidden="true"></div>
+    <div class="translate">
+      <h1 class="logo big">Manga<i>Thai</i></h1>
+      <p class="tagline">อ่าน ✦ แปล ✦ จัดเก็บ ✦ ครบในที่เดียว</p>
+
+      <div class="panel" id="startPanel">
+        <div class="tabs" role="tablist">
+          <button role="tab" data-mode="url" class="active">♧ จากลิงก์</button>
+          <button role="tab" data-mode="image">▧ จากภาพ</button>
+          <button role="tab" data-mode="zip">▤ ไฟล์ CBZ / ZIP</button>
+        </div>
+
+        <div id="inUrl">
+          <input id="url" type="url" inputmode="url" placeholder="วางลิงก์ตอนการ์ตูนที่ต้องการแปล…" autocomplete="off">
+          <p class="hint" id="proxyNote">ต้องตั้ง "ตัวกลางดึงภาพ" ใน ⚙ ก่อนจึงเปิดจากลิงก์ได้ · หรืออ่านในเว็บการ์ตูนแล้วกด <b>แชร์ → MangaThai</b></p>
+        </div>
+        <div id="inFile" class="hidden">
+          <label class="drop" id="drop" tabindex="0">
+            <span class="dropIcon" id="dropIcon">▧</span>
+            <b id="dropText">แตะเพื่อเลือกภาพ หรือลากมาวาง</b>
+            <small id="dropSub">เลือกได้หลายภาพ เรียงตามชื่อไฟล์ · วางภาพจากคลิปบอร์ดด้วย Ctrl+V ก็ได้</small>
+            <input id="file" type="file" accept="image/*" multiple class="hidden">
+            <input id="zipfile" type="file" accept=".cbz,.zip,application/zip,application/vnd.comicbook+zip" class="hidden">
+          </label>
+        </div>
+
+        <div class="options">
+          <label>แนวเรื่อง<select id="genre"></select></label>
+          <label>สำนวน<select id="styleSel"></select></label>
+          <label>ชื่อเรื่อง <small>(ให้ AI จำตัวละคร)</small><input id="title" type="text" placeholder="เช่น ศิษย์พี่ใหญ่ของข้า" autocomplete="off"></label>
+        </div>
+        <div class="checks">
+          <label class="chk"><input type="checkbox" id="strict"> 🔒 บังคับสำนวนตามแนว</label>
+          <label class="chk"><input type="checkbox" id="autoGo" checked> ⚡ แปลทั้งตอนทันที</label>
+        </div>
+
+        <div class="startrow">
+          <button class="primary" id="start">✦ เริ่มแปลเรื่อง ✦</button>
+          <button class="keybtn" id="keyShortcut" title="จัดการคีย์ AI"><span id="keyCount">0</span> คีย์ AI</button>
+        </div>
+        <p id="status" role="status"></p>
+      </div>
     </div>
-    <p class="note" id="proxyNote">หรืออ่านในเว็บการ์ตูนตามปกติ แล้วกด <b>แชร์ → MangaThai</b> (ต้องติดตั้งเว็บแอปก่อน)
-      · ใช้ลิงก์ได้เมื่อตั้งค่า "ตัวกลางดึงภาพ" ในหน้าตั้งค่าแล้ว</p>
+  </section>
+
+  <div class="dashboard">
+    <section class="panel" id="history">
+      <h2>♧ อ่านต่อจากตอนล่าสุด</h2>
+      <div id="histList"></div>
+    </section>
+    <section class="panel" id="statsPanel">
+      <h2>◈ สถิติการอ่าน</h2>
+      <div class="stats">
+        <div><b id="stToday">0</b><small>ภาพที่แปลวันนี้</small></div>
+        <div><b id="stTotal">0</b><small>แปลทั้งหมด</small></div>
+        <div><b id="stCache">0</b><small>ประหยัดโควต้า (ใช้ที่จำไว้)</small></div>
+      </div>
+      <p class="hint" id="stAi"></p>
+    </section>
   </div>
 
-  <div class="card hidden" id="histCard">
-    <h2>📖 อ่านต่อ</h2>
-    <div id="histList"></div>
-  </div>
-
-  <div class="card">
-    <h2>🖼️ เลือกภาพจากเครื่อง</h2>
-    <button class="btn big ghost" id="btnPick">เลือกภาพหรือภาพหน้าจอ (หลายภาพได้)</button>
-    <input id="file" type="file" accept="image/*" multiple class="hidden">
-    <p class="note">ใช้ได้กับทุกเว็บ ภาพจะเรียงตามชื่อไฟล์ · แชร์ภาพจากแกลเลอรีมาที่ MangaThai ได้เหมือนกัน</p>
-  </div>
-
-  <div class="card">
-    <h2>✍️ สำนวนการแปล</h2>
-    <div class="lbl">แนวเรื่อง</div>
-    <select id="genre"></select>
-    <label class="chk"><input type="checkbox" id="strict"> 🔒 บังคับสำนวนตามแนวเคร่งครัด (เช่น จีนกำลังภายใน ห้าม ครับ/ค่ะ/คุณ)</label>
-    <div class="lbl">ชื่อเรื่อง (ให้ AI จำชื่อตัวละครแยกแต่ละเรื่อง)</div>
-    <input id="title" type="text" placeholder="เช่น ศิษย์พี่ใหญ่ของข้า" autocomplete="off">
-    <div class="lbl">รูปแบบหน้าอ่าน</div>
-    <select id="mode">
-      <option value="v">เลื่อนยาวแนวตั้ง (เว็บตูน/มังฮวา)</option>
-      <option value="h">ปัดซ้าย-ขวา ทีละหน้า</option>
-      <option value="hr">ปัดขวาไปซ้าย ทีละหน้า (มังงะญี่ปุ่น)</option>
-    </select>
-    <label class="chk"><input type="checkbox" id="autoGo" checked> ⚡ เริ่มแปลทั้งตอนทันทีที่เปิด</label>
-    <button class="btn ghost" id="btnSettings" style="margin-top:6px">⚙ ตั้งค่า AI และตัวกลางดึงภาพ</button>
-  </div>
-
-  <div class="card" id="installCard">
-    <h2>📲 ติดตั้ง</h2>
-    <div class="row">
-      <button class="btn" id="btnInstall">ติดตั้งเว็บแอปนี้</button>
-      <a class="btn ghost" id="apkLink" href="#" style="text-decoration:none;text-align:center">📲 ติดตั้งแอป Android (APK)</a>
+  <section class="panel" id="library">
+    <div class="rowhead">
+      <h2>▤ คลังหนังสือส่วนตัว</h2>
+      <button id="libAdd" class="ghost">＋ เพิ่มเรื่อง</button>
     </div>
-    <p class="note">แอป Android เปิดเว็บการ์ตูนได้ทุกเว็บและแปลระหว่างเลื่อนอ่าน ส่วนเว็บแอปนี้ใช้ได้ทั้ง Android และ iPhone
-      (iPhone: เปิดใน Safari กดแชร์ → เพิ่มไปยังหน้าจอโฮม)</p>
-  </div>
+    <div class="chips" id="libChips"></div>
+    <div id="libList"></div>
+  </section>
+
+  <section class="panel" id="costFreePanel">
+    <h2>◈ ค่ายฟรี สมัครได้ที่ไหน · อ่านได้กี่รูป</h2>
+    <p class="hint">ไม่อยากเสียเงิน ใส่คีย์ฟรีของ Gemini, Groq และ OpenRouter ได้เลย ตารางนี้บอกว่าวันหนึ่งอ่านได้กี่รูป กี่กล่องข้อความ</p>
+    <div id="costFreeBody"></div>
+  </section>
+
+  <section class="panel" id="costPanel">
+    <h2>฿ ค่าใช้จ่ายโดยประมาณ (ค่ายเสียเงิน)</h2>
+    <p class="hint">ใช้ AI ค่ายไหนแล้วเสียเงินเท่าไหร่ ต่อ 1 รูป ต่อ 1 กล่องข้อความ และต่อ 1 ตอน (แปลงเป็นบาทให้แล้ว)</p>
+    <div id="costBody"></div>
+  </section>
+
+  <section class="panel" id="install">
+    <h2>♛ MangaThai · ดาวน์โหลด</h2>
+    <p class="hint">พาน้องไปอ่านมังงะด้วยกันได้ทุกที่</p>
+    <div class="install-grid">
+      <article class="card">
+        <strong>◈ ติดตั้งเว็บแอปนี้</strong>
+        <p>ใช้ได้ทั้ง Android, iPhone และคอมพิวเตอร์ เปิดได้แม้เน็ตช้า</p>
+        <button id="btnInstall">ติดตั้งเว็บแอป</button>
+        <details><summary>iPhone ทำอย่างไร</summary>เปิดใน Safari กดแชร์ → เพิ่มไปยังหน้าจอโฮม</details>
+      </article>
+      <article class="card" id="apkCard">
+        <strong>▣ Android APK</strong>
+        <p>เปิดเว็บการ์ตูนได้ทุกเว็บในแอป แปลระหว่างเลื่อนอ่าน อ่านตัวอักษรในเครื่องฟรี</p>
+        <a class="btn" id="apkLink" href="#">↓ ดาวน์โหลด APK</a>
+        <details><summary>วิธีติดตั้ง</summary>โหลดเสร็จแตะไฟล์ MangaThai.apk ครั้งแรกต้องอนุญาตให้ติดตั้งจากแหล่งนี้ ถ้า Play Protect เตือนให้กด "ติดตั้งต่อไป"</details>
+      </article>
+      <article class="card" id="extCard">
+        <strong>✦ ส่วนขยาย Chrome / Edge</strong>
+        <p>แปลช่องคำพูดบนหน้าเว็บการ์ตูนโดยตรง</p>
+        <a class="btn" id="extLink" href="#">↓ ดาวน์โหลดส่วนขยาย</a>
+        <details><summary>วิธีติดตั้ง</summary>แตก ZIP แล้วเปิด chrome://extensions → เปิดโหมดนักพัฒนา → Load unpacked → เลือกโฟลเดอร์ที่มี manifest.json</details>
+      </article>
+    </div>
+    <p class="hint" id="installStatus" role="status"></p>
+  </section>
 
   <footer>MangaThai เว็บแอป · จัดทำโดย Suphason.w</footer>
-</div>
+</main>
 
+<!-- ============================================================ หน้าอ่าน -->
 <div id="reader" class="hidden">
   <div id="bar">
-    <button class="btn grey" id="btnBack">←</button>
+    <button class="rb" id="btnBack" aria-label="กลับ">←</button>
     <span class="info" id="info"></span>
-    <button class="btn" id="btnAll">⚡ แปลทั้งตอน</button>
-    <button class="btn ghost" id="btnOrig">👁 ต้นฉบับ</button>
-    <button class="btn ghost" id="btnSave">💾 บันทึก</button>
-    <button class="btn ghost" id="btnSet2">⚙</button>
+    <span class="grow"></span>
+    <button class="rb strong" id="btnAll">⚡ แปลทั้งตอน</button>
+    <button class="rb" id="btnOrig" title="สลับต้นฉบับ/คำแปล (กด O)">👁</button>
+    <button class="rb" id="btnAuto" title="เลื่อนอัตโนมัติ (กด A)">▶</button>
+    <button class="rb" id="btnSave" title="บันทึก">💾</button>
+    <button class="rb" id="btnView" title="ตั้งค่าการแสดงผล">Aa</button>
   </div>
   <div id="pages" class="v"></div>
+  <div id="pbar">
+    <span id="pgText">0/0</span>
+    <input id="pgRange" type="range" min="1" max="1" value="1" aria-label="เลื่อนไปหน้า">
+  </div>
 </div>
 
+<!-- ============================================================ น้องมาสคอต -->
+<div id="mascot" aria-live="polite"><div id="bubble" class="hidden"></div></div>
+
+<div id="toast" class="hidden" role="status"></div>
+
+<!-- ============================================================ ตั้งค่า -->
 <dialog id="dlg">
-  <div class="dlg">
+  <div class="dlg-head">
     <h3>⚙ ตั้งค่า</h3>
-    <label class="chk"><input type="checkbox" id="sAiOn"> ใช้ AI แปล (ต้องเปิด เว็บแอปให้ AI อ่านตัวอักษรในภาพด้วย)</label>
-    <div class="lbl">ค่าย AI หลัก</div>
-    <select id="sProv"></select>
-    <div class="lbl" id="sKeyLbl">คีย์ API</div>
-    <input id="sKey" type="password" placeholder="วางคีย์ที่นี่" autocomplete="off">
-    <p class="note"><a id="sKeyLink" href="#" target="_blank" rel="noopener">เปิดหน้ารับคีย์</a></p>
-    <div class="lbl">รุ่น (โมเดล) ต้องดูภาพได้</div>
-    <input id="sModel" type="text" autocomplete="off">
-    <div id="sBaseBox">
-      <div class="lbl">ที่อยู่ API (เช่น https://api.deepseek.com/v1)</div>
-      <input id="sBase" type="url" autocomplete="off">
-    </div>
-    <label class="chk"><input type="checkbox" id="sFail"> ถ้าค่ายหลักใช้ไม่ได้ ให้ลองค่ายอื่นที่ใส่คีย์ไว้</label>
-    <p class="note">ใส่คีย์ได้หลายค่าย: เลือกค่าย วางคีย์ แล้วเลือกค่ายถัดไป คีย์ทั้งหมดเก็บไว้ในเครื่องนี้เท่านั้น
-      · Gemini มีโควต้าฟรีทุกวัน และหาตำแหน่งตัวอักษรในภาพได้แม่นที่สุด</p>
-    <div class="lbl">สไตล์การแปล</div>
-    <select id="sStyle"></select>
-
-    <hr>
-    <div class="lbl">แนวของฉัน: อธิบายสำนวนที่อยากได้ (ใช้เมื่อเลือกแนว "แนวของฉัน")</div>
-    <textarea id="sCustom" placeholder="เช่น แปลแบบนิยายกำลังภายในยุคเก่า ใช้ ข้า เจ้า ท่าน ตัวร้ายพูดเหี้ยมๆ"></textarea>
-    <div class="lbl" id="sRulesLbl">กฎคำของแนวนี้ (ใช้เมื่อเปิด 🔒 บังคับสำนวน)</div>
-    <p class="note">คำต้องห้าม (คั่นด้วยเว้นวรรค) ถ้า AI เผลอใช้ จะส่งกลับไปให้ AI แก้อีกรอบ</p>
-    <input id="sBanned" type="text" autocomplete="off">
-    <p class="note">เปลี่ยนคำอัตโนมัติ บรรทัดละคู่ คำเดิม=คำใหม่ (คำอย่าง คุณธรรม ขอบคุณ เส้นผม ข้าว จะไม่ถูกแตะ)</p>
-    <textarea id="sReplace"></textarea>
-    <button class="btn grey" id="sReset" style="margin-top:6px">คืนค่าเริ่มต้นของกฎคำแนวนี้</button>
-
-    <div id="sSeriesBox">
-      <hr>
-      <div class="lbl" id="sSeriesLbl">เรื่องนี้</div>
-      <p class="note">ชื่อตัวละคร / คำเฉพาะ (บรรทัดละคำ เช่น Lin Feng = หลินเฟิง)</p>
-      <textarea id="sGloss"></textarea>
-      <p class="note">สิ่งที่ AI จำเกี่ยวกับเรื่องนี้ (แก้ไขได้)</p>
-      <textarea id="sNotes"></textarea>
-    </div>
-
-    <hr>
-    <div class="lbl">ตัวกลางดึงภาพ (Google Apps Script) สำหรับเปิดตอนจากลิงก์</div>
-    <input id="sProxy" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
-    <input id="sProxyKey" type="text" placeholder="รหัสลับ (ถ้าตั้งไว้ในสคริปต์)" autocomplete="off" style="margin-top:6px">
-    <p class="note">วิธีทำอยู่ในไฟล์ proxy/Code.gs ใช้เวลาประมาณ 3 นาที · ตัวเดียวกันนี้ใช้ซิงก์ประวัติการอ่าน
-      รายชื่อคำเฉพาะ และความจำของ AI กับแอป Android ได้ด้วย (เก็บในชีทของคุณ)</p>
-    <button class="btn ghost" id="sSync" style="margin-top:6px">🔄 ซิงก์ตอนนี้</button>
+    <button class="x" id="sCancel" aria-label="ปิด">×</button>
   </div>
-  <div class="dlg-foot">
-    <button class="btn grey" id="sCancel">ยกเลิก</button>
-    <button class="btn" id="sSave">บันทึก</button>
+  <div class="stabs" id="stabs" role="tablist">
+    <button data-tab="ai" class="active">✦ AI & คีย์</button>
+    <button data-tab="style">✍ สำนวน</button>
+    <button data-tab="story">♧ เรื่องนี้</button>
+    <button data-tab="view">Aa แสดงผล</button>
+    <button data-tab="data">⛁ ข้อมูล</button>
   </div>
-</dialog>
-
-<dialog id="welcome">
   <div class="dlg">
-    <h3>ยินดีต้อนรับสู่ MangaThai</h3>
-    <p class="note" style="font-size:14px;color:#333">ให้ AI ดูภาพแล้วแปลเป็นสำนวนไทย ต้องใช้คีย์ Gemini (ฟรี)<br>
-      1. กด <b>เปิดหน้ารับคีย์</b> แล้วกด Create API key<br>
-      2. คัดลอกคีย์ กลับมาหน้านี้ แล้ววางในช่องด้านล่าง<br>
-      คีย์เก็บไว้ในเครื่องนี้เท่านั้น</p>
-    <a class="btn ghost" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"
-       style="display:inline-block;text-decoration:none;margin:8px 0">เปิดหน้ารับคีย์</a>
-    <input id="wKey" type="text" placeholder="วางคีย์ที่นี่ (ขึ้นต้นด้วย AIza…)" autocomplete="off" spellcheck="false">
+    <!-- AI & คีย์ -->
+    <div class="pane" data-pane="ai">
+      <label class="chk"><input type="checkbox" id="sAiOn"> ใช้ AI แปล (เว็บแอปต้องให้ AI อ่านตัวอักษรในภาพด้วย)</label>
+      <h4>AI Sanctuary — คีย์หลายอัน</h4>
+      <p class="hint">วางคีย์ตามลำดับที่อยากใช้ ระบบดูค่ายจากรูปแบบคีย์ให้เอง (เปลี่ยนเองได้) ถ้าคีย์แรกโควต้าหมดหรือใช้ไม่ได้ จะข้ามไปคีย์ถัดไปอัตโนมัติ
+        ใส่ Gemini หลายคีย์เพื่อเพิ่มโควต้าฟรีได้</p>
+      <div id="keyRows"></div>
+      <div class="keytools">
+        <button id="addKey" class="ghost">＋ เพิ่มช่อง API Key</button>
+        <a id="getKey" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">รับคีย์ Gemini ฟรี ↗</a>
+      </div>
+      <label class="chk"><input type="checkbox" id="sFail"> ถ้าคีย์แรกใช้ไม่ได้ ให้ลองคีย์ถัดไปอัตโนมัติ</label>
+      <label>แปลพร้อมกัน (ยิ่งมากยิ่งเร็ว แต่กินโควต้าไวขึ้น)
+        <select id="sConc"><option value="1">1 ภาพ</option><option value="2">2 ภาพ (แนะนำ)</option><option value="3">3 ภาพ</option><option value="4">4 ภาพ</option></select>
+      </label>
+      <details class="adv"><summary>ตั้งค่าขั้นสูง: รุ่นโมเดล / ค่ายอื่น</summary>
+        <p class="hint">เว้นว่าง = ใช้รุ่นเริ่มต้นของค่ายนั้น รุ่นต้องดูภาพได้</p>
+        <div id="modelRows"></div>
+        <div id="customBox">
+          <label>ที่อยู่ API ของ "ค่ายอื่น" (รูปแบบ OpenAI เช่น https://api.deepseek.com/v1)<input id="sBase" type="url" autocomplete="off"></label>
+        </div>
+      </details>
+    </div>
+
+    <!-- สำนวน -->
+    <div class="pane hidden" data-pane="style">
+      <label>สไตล์การแปล<select id="sStyle"></select></label>
+      <label>แนวของฉัน: อธิบายสำนวนที่อยากได้ (ใช้เมื่อเลือกแนว "แนวของฉัน")
+        <textarea id="sCustom" placeholder="เช่น แปลแบบนิยายกำลังภายในยุคเก่า ใช้ ข้า เจ้า ท่าน ตัวร้ายพูดเหี้ยมๆ"></textarea></label>
+      <h4 id="sRulesLbl">กฎคำของแนวนี้</h4>
+      <p class="hint">คำต้องห้าม (คั่นด้วยเว้นวรรค) ถ้า AI เผลอใช้ จะส่งกลับไปให้ AI แก้อีกรอบ (ใช้เมื่อเปิด 🔒 บังคับสำนวน)</p>
+      <input id="sBanned" type="text" autocomplete="off">
+      <p class="hint">เปลี่ยนคำอัตโนมัติ บรรทัดละคู่ คำเดิม=คำใหม่ (คำอย่าง คุณธรรม ขอบคุณ เส้นผม ข้าว จะไม่ถูกแตะ)</p>
+      <textarea id="sReplace"></textarea>
+      <button class="ghost" id="sReset">คืนค่าเริ่มต้นของกฎคำแนวนี้</button>
+    </div>
+
+    <!-- เรื่องนี้ -->
+    <div class="pane hidden" data-pane="story">
+      <label>เลือกเรื่อง<select id="sSeries"></select></label>
+      <p class="hint">ชื่อตัวละคร / คำเฉพาะ (บรรทัดละคำ เช่น Lin Feng = หลินเฟิง) AI จะใช้คำเดิมทุกตอน</p>
+      <textarea id="sGloss" rows="6"></textarea>
+      <p class="hint">สิ่งที่ AI จำเกี่ยวกับเรื่องนี้ (แก้ไขได้)</p>
+      <textarea id="sNotes" rows="6"></textarea>
+    </div>
+
+    <!-- แสดงผล -->
+    <div class="pane hidden" data-pane="view">
+      <label>ฟอนต์คำแปล<select id="vFont"></select></label>
+      <label>ขนาดตัวอักษร
+        <select id="vSize"><option value="0.85">เล็ก</option><option value="1">ปกติ</option><option value="1.15">ใหญ่</option><option value="1.3">ใหญ่มาก</option></select></label>
+      <label class="chk"><input type="checkbox" id="vStroke"> ใส่ขอบตัวอักษร (อ่านง่ายบนภาพที่ลายเยอะ)</label>
+      <p class="hint" id="vHint">เปลี่ยนแล้ววาดภาพที่แปลไว้ใหม่ให้เอง ไม่ต้องเรียก AI ซ้ำ</p>
+      <hr>
+      <label>รูปแบบหน้าอ่าน
+        <select id="vMode">
+          <option value="v">เลื่อนยาวแนวตั้ง (เว็บตูน/มังฮวา)</option>
+          <option value="h">ปัดซ้าย-ขวา ทีละหน้า</option>
+          <option value="hr">ปัดขวาไปซ้าย ทีละหน้า (มังงะญี่ปุ่น)</option>
+        </select></label>
+      <label>ความกว้างหน้า (แนวตั้ง)
+        <select id="vWidth"><option value="640">แคบ</option><option value="900">กลาง</option><option value="1100">กว้าง</option><option value="100">เต็มจอ</option></select></label>
+      <label>ความเร็วเลื่อนอัตโนมัติ
+        <select id="vSpeed"><option value="40">ช้า</option><option value="80">กลาง</option><option value="140">เร็ว</option><option value="220">เร็วมาก</option></select></label>
+      <label class="chk"><input type="checkbox" id="vWake" checked> ไม่ให้จอดับระหว่างอ่าน</label>
+      <hr>
+      <label class="chk"><input type="checkbox" id="vMascot" checked> แสดงน้องมาสคอต</label>
+      <label>ขนาดน้องมาสคอต
+        <select id="vMsize"><option value="84">เล็ก</option><option value="110">กลาง</option><option value="140">ใหญ่</option></select></label>
+    </div>
+
+    <!-- ข้อมูล -->
+    <div class="pane hidden" data-pane="data">
+      <h4>ตัวกลางดึงภาพ + ซิงก์ (Google Apps Script)</h4>
+      <input id="sProxy" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+      <input id="sProxyKey" type="text" placeholder="รหัสลับ (ถ้าตั้งไว้ในสคริปต์)" autocomplete="off">
+      <p class="hint">วิธีทำอยู่ในไฟล์ proxy/Code.gs ใช้เวลาประมาณ 3 นาที ตัวเดียวกันนี้ใช้ซิงก์ประวัติ รายชื่อคำเฉพาะ และความจำของ AI กับแอป Android ได้ด้วย</p>
+      <button class="ghost" id="sSync">🔄 ซิงก์ตอนนี้</button>
+      <hr>
+      <h4>คำแปลที่จำไว้ในเครื่อง</h4>
+      <p class="hint" id="cacheInfo">…</p>
+      <button class="ghost" id="cacheClearBtn">ล้างคำแปลที่จำไว้</button>
+      <hr>
+      <h4>สำรอง / กู้คืนข้อมูล</h4>
+      <label class="chk"><input type="checkbox" id="bkKeys"> ใส่คีย์ AI ลงไฟล์สำรองด้วย (ไม่แนะนำถ้าจะส่งไฟล์ให้คนอื่น)</label>
+      <div class="keytools">
+        <button class="ghost" id="bkSave">⬇ สำรองข้อมูล</button>
+        <button class="ghost" id="bkLoad">⬆ กู้คืนข้อมูล</button>
+        <input type="file" id="bkFile" accept="application/json,.json" class="hidden">
+      </div>
+      <hr>
+      <label>GitHub ของโปรเจกต์นี้ (สำหรับลิงก์ดาวน์โหลด) <input id="sRepo" type="text" placeholder="ชื่อบัญชี/MangaThai" autocomplete="off"></label>
+      <button class="ghost" id="statReset">ล้างสถิติ</button>
+    </div>
   </div>
   <div class="dlg-foot">
-    <button class="btn grey" id="wLater">ไว้ทีหลัง</button>
-    <button class="btn" id="wSave">บันทึก</button>
+    <button class="ghost" id="sCancel2">ยกเลิก</button>
+    <button class="primary small" id="sSave">บันทึก</button>
   </div>
 </dialog>
 
-<div id="toast" class="hidden"></div>
+<!-- แก้คำแปลช่องเดียว -->
+<dialog id="dlgEdit">
+  <div class="dlg-head"><h3>✎ แก้คำแปล</h3><button class="x" id="eCancel" aria-label="ปิด">×</button></div>
+  <div class="dlg">
+    <p class="hint" id="eSrc"></p>
+    <p class="hint" id="eWho"></p>
+    <textarea id="eText" rows="4"></textarea>
+    <label class="chk" id="eGlossBox"><input type="checkbox" id="eGloss"> จำเป็นคำเฉพาะของเรื่องนี้ (ต้นฉบับ = คำที่แก้)</label>
+  </div>
+  <div class="dlg-foot">
+    <button class="ghost" id="eReset">ใช้ต้นฉบับ AI</button>
+    <button class="primary small" id="eSave">บันทึก</button>
+  </div>
+</dialog>
 
+<!-- คลังหนังสือ: เพิ่ม/แก้ -->
+<dialog id="dlgLib">
+  <div class="dlg-head"><h3 id="lTitleH">＋ เพิ่มเรื่อง</h3><button class="x" id="lCancel" aria-label="ปิด">×</button></div>
+  <div class="dlg">
+    <label>ชื่อเรื่อง<input id="lTitle" type="text" autocomplete="off"></label>
+    <label>ลิงก์ตอนล่าสุด (ไม่บังคับ)<input id="lUrl" type="url" autocomplete="off"></label>
+    <label>สถานะ<select id="lStatus"></select></label>
+  </div>
+  <div class="dlg-foot">
+    <button class="ghost" id="lDel">ลบ</button>
+    <button class="primary small" id="lSave">บันทึก</button>
+  </div>
+</dialog>
+
+<!-- บันทึกตอนที่แปลแล้ว -->
+<dialog id="dlgSave">
+  <div class="dlg-head"><h3>💾 บันทึกตอนนี้</h3><button class="x" id="svCancel" aria-label="ปิด">×</button></div>
+  <div class="dlg">
+    <p class="hint" id="svInfo"></p>
+    <button class="primary small block" id="svCbz">📦 ดาวน์โหลดเป็นไฟล์ CBZ (รวมทุกภาพ)</button>
+    <button class="ghost block" id="svImgs">🖼 แชร์ / ดาวน์โหลดเป็นภาพแยก</button>
+  </div>
+</dialog>
+
+<!-- เปิดครั้งแรก -->
+<dialog id="welcome">
+  <div class="dlg-head"><h3>ยินดีต้อนรับสู่ MangaThai ✦</h3></div>
+  <div class="dlg">
+    <p>ให้ AI ดูภาพแล้วแปลเป็นสำนวนไทย ต้องใช้คีย์ Gemini (ฟรี)</p>
+    <ol class="steps">
+      <li>กด <b>เปิดหน้ารับคีย์</b> แล้วกด Create API key</li>
+      <li>คัดลอกคีย์ กลับมาหน้านี้ แล้ววางในช่องด้านล่าง</li>
+    </ol>
+    <a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">เปิดหน้ารับคีย์ ↗</a>
+    <input id="wKey" type="text" placeholder="วางคีย์ที่นี่ (ขึ้นต้นด้วย AIza…)" autocomplete="off" spellcheck="false">
+    <p class="hint">คีย์เก็บไว้ในเครื่องนี้เท่านั้น ส่งไปเฉพาะค่าย AI ที่คุณเลือก</p>
+  </div>
+  <div class="dlg-foot">
+    <button class="ghost" id="wLater">ไว้ทีหลัง</button>
+    <button class="primary small" id="wSave">บันทึก</button>
+  </div>
+</dialog>
+
+<script src="data.js"></script>
+<script src="zip.js"></script>
+<script src="core.js"></script>
+<script src="paint.js"></script>
+<script src="engine.js"></script>
+<script src="mascot-engine.js"></script>
+<script src="cost.js"></script>
+<script src="ui.js"></script>
+<script src="reader.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
