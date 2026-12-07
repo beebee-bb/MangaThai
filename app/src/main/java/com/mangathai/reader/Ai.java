@@ -148,9 +148,9 @@ final class Ai {
     };
 
     // ------------------------------------------------------------------ ค่าย AI
-    static final String[] PROVIDERS = {"gemini", "openai", "claude", "openrouter", "xai", "custom"};
+    static final String[] PROVIDERS = {"gemini", "openai", "claude", "openrouter", "groq", "xai", "custom"};
     static final String[] PROVIDER_NAMES = {"Google Gemini (มีโควต้าฟรี)", "OpenAI (ChatGPT)", "Anthropic Claude",
-            "OpenRouter (รวมหลายค่ายในคีย์เดียว)", "xAI Grok", "ค่ายอื่น (รูปแบบ OpenAI)"};
+            "OpenRouter (รวมหลายค่ายในคีย์เดียว)", "Groq (ฟรี เร็วมาก)", "xAI Grok", "ค่ายอื่น (รูปแบบ OpenAI)"};
     static final String GEMINI_LITE = "gemini-flash-lite-latest";
 
     static String providerName(String p) {
@@ -163,6 +163,7 @@ final class Ai {
             case "openai": return "gpt-5.4-mini";
             case "claude": return "claude-sonnet-5-5";
             case "openrouter": return "openrouter/auto";
+            case "groq": return "qwen/qwen3.8-27b";
             case "xai": return "grok-4.7";
             case "custom": return "";
             default: return "gemini-flash-latest";
@@ -173,6 +174,7 @@ final class Ai {
         switch (p) {
             case "openai": return "https://api.openai.com/v1";
             case "openrouter": return "https://openrouter.ai/api/v1";
+            case "groq": return "https://api.groq.com/openai/v1";
             case "xai": return "https://api.x.ai/v1";
             default: return "";
         }
@@ -183,6 +185,7 @@ final class Ai {
             case "openai": return "https://platform.openai.com/api-keys";
             case "claude": return "https://console.anthropic.com/settings/keys";
             case "openrouter": return "https://openrouter.ai/keys";
+            case "groq": return "https://console.groq.com/keys";
             case "xai": return "https://console.x.ai";
             case "custom": return null;
             default: return "https://aistudio.google.com/apikey";
@@ -200,7 +203,7 @@ final class Ai {
             this.base = (base == null || base.trim().isEmpty()) ? defaultBase(provider) : base.trim();
         }
 
-        String id() { return provider + "/" + model; }
+        String id() { return provider + "/" + model + "/" + (key.length() > 6 ? key.substring(key.length() - 6) : key); }
 
         String label() {
             String n = providerName(provider);
@@ -680,7 +683,19 @@ final class Ai {
         }
     }
 
-    /** ลบรายการซ้ำ (ค่าย/รุ่นเดียวกัน) แต่คงลำดับ */
+    /** เดาค่ายจากรูปแบบคีย์ (คืน "" ถ้าไม่รู้จัก) */
+    static String detectProvider(String key) {
+        key = key == null ? "" : key.trim();
+        if (key.startsWith("AIza")) return "gemini";
+        if (key.startsWith("sk-ant-")) return "claude";
+        if (key.startsWith("sk-or-")) return "openrouter";
+        if (key.startsWith("xai-")) return "xai";
+        if (key.startsWith("gsk_")) return "groq";
+        if (key.startsWith("sk-")) return "openai";
+        return "";
+    }
+
+    /** ลบรายการซ้ำ (ค่าย/รุ่น/คีย์เดียวกัน) แต่คงลำดับ */
     static List<Endpoint> dedupe(List<Endpoint> in) {
         LinkedHashSet<String> seen = new LinkedHashSet<>();
         List<Endpoint> out = new ArrayList<>();

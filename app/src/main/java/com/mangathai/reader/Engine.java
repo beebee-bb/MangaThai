@@ -405,6 +405,7 @@ class Engine {
             sampleColors(tile, r, k, o);
             growErase(tile, r, k, f, offsetY, o);
             floodBubble(tile, r, k, f, offsetY, o);
+            shapeBubble(tile, r, k, f, offsetY, o);
             items.add(o);
         }
 
@@ -596,6 +597,31 @@ class Engine {
             int near = 0;
             for (int p : ring) if (dist(p, br, bg, bb) < 48) near++;
             float uniform = (float) near / ring.size();
+            // กรอบจาก OCR/AI อาจใหญ่กว่าช่องจริง จนวงแหวนรอบกรอบหลุดไปนอกช่อง → ดูสีพื้น "ข้างใน" กรอบด้วย
+            if (uniform < 0.6f) {
+                int[] ci = new int[4096];
+                long[] rsi = new long[4096], gsi = new long[4096], bsi = new long[4096];
+                int n = 0;
+                int ix = Math.max(1, (R - L) / 40), iy = Math.max(1, (B - T) / 20);
+                for (int y = Math.max(0, T); y < Math.min(th, B); y += iy)
+                    for (int x = Math.max(0, L); x < Math.min(tw, R); x += ix) {
+                        int p = tile.getPixel(x, y);
+                        int rr = (p >> 16) & 255, gg = (p >> 8) & 255, b0 = p & 255;
+                        int qk = ((rr >> 4) << 8) | ((gg >> 4) << 4) | (b0 >> 4);
+                        ci[qk]++; rsi[qk] += rr; gsi[qk] += gg; bsi[qk] += b0; n++;
+                    }
+                int bi = 0;
+                for (int i = 1; i < 4096; i++) if (ci[i] > ci[bi]) bi = i;
+                if (n > 0 && ci[bi] > 0) {
+                    float share = (float) ci[bi] / n;
+                    int ir = (int) (rsi[bi] / ci[bi]), ig = (int) (gsi[bi] / ci[bi]), ib = (int) (bsi[bi] / ci[bi]);
+                    float lum = (ir * 299 + ig * 587 + ib * 114) / 255000f;
+                    if (share >= 0.5f && (lum > 0.75f || lum < 0.2f)) {
+                        br = ir; bg = ig; bb = ib;
+                        uniform = Math.max(0.6f, share);
+                    }
+                }
+            }
 
             // สีตัวอักษร: จุดในกรอบข้อความที่ต่างจากพื้นมากที่สุดกลุ่มใหญ่สุด
             int[] c2 = new int[4096];
@@ -768,6 +794,234 @@ class Engine {
             o.put("ey0", ry0 / k / f + offsetY);
             o.put("ey1", ry1 / k / f + offsetY);
             o.put("fb", 1);                                          // ตรวจเจอรูปทรงช่องจริง
+        } catch (Exception ignored) { }
+    }
+
+    private static float at(float[] a, int i) {
+        int n = a.length;
+        return a[((i % n) + n) % n];
+    }
+
+    /**
+     * หารูปทรงจริงของช่องคำพูดแบบละเอียด (ใช้ทำกล่องคำแปลให้ตรงช่อง): flood fill จากพื้นสีเดียว (cell จะผ่านได้เมื่อทุกพิกเซลใน cell เป็นสีพื้น
+     * เส้นขอบบางจึงไม่หลุด) ถมรูตัวอักษร แล้วยิงรังสีหาขอบ ผลที่ใส่ใน o:
+     *   shape = "rect" (ช่องสี่เหลี่ยม ใช้ ex0..ey1) หรือ "poly" (poly = [x,y,...] โพลีกอนเรียบ, sk = เส้นขอบที่ต้องลากทับ, oc = สีเส้นขอบ, lw = ความหนา)
+     * ไม่ใส่อะไรเลยถ้ารั่ว/ไม่ใช่ช่องปิด (ฝั่งหน้าเว็บจะวาดช่องใหม่ทับแทน)
+     */
+    private static void shapeBubble(Bitmap tile, Rect r, float k, float f, int offsetY, JSONObject o) {
+        try {
+            if (!o.has("bg") || o.optDouble("u", 0) < 0.6) return;
+            int[] bg = rgb(o.getString("bg"));
+            int tw = tile.getWidth(), th = tile.getHeight();
+            int tl = Math.round(r.left * k), tt = Math.round(r.top * k), tr = Math.round(r.right * k), tb = Math.round(r.bottom * k);
+            int w = tr - tl, h = tb - tt;
+            if (w < 6 || h < 6) return;
+            int mx = Math.round(w * 1.1f + h * 0.7f), my = Math.round(h * 1.5f + w * 0.2f);
+            int L = Math.max(0, tl - mx), T = Math.max(0, tt - my), R = Math.min(tw - 1, tr + mx), B = Math.min(th - 1, tb + my);
+            int ww = R - L + 1, hh = B - T + 1;
+            if (ww < 8 || hh < 8) return;
+            int[] d = new int[ww * hh];
+            tile.getPixels(d, 0, ww, L, T, ww, hh);
+            final int TOL = 60;
+            int step = Math.max(1, (int) Math.sqrt((double) ww * hh / 24000.0));
+            int gw = (ww + step - 1) / step, gh = (hh + step - 1) / step;
+            boolean[] ok = new boolean[gw * gh];
+            for (int gy = 0; gy < gh; gy++)
+                for (int gx = 0; gx < gw; gx++) {
+                    boolean good = true;
+                    int y1 = Math.min(hh, (gy + 1) * step), x1 = Math.min(ww, (gx + 1) * step);
+                    for (int yy = gy * step; yy < y1 && good; yy++)
+                        for (int xx = gx * step; xx < x1; xx++)
+                            if (dist(d[yy * ww + xx], bg[0], bg[1], bg[2]) >= TOL) { good = false; break; }
+                    ok[gy * gw + gx] = good;
+                }
+            boolean[] inn = new boolean[gw * gh];
+            int[] q = new int[gw * gh];
+            int head = 0, tail = 0;
+            int gx0 = Math.max(0, (int) Math.floor((tl - L) / (float) step)), gx1 = Math.min(gw - 1, (int) Math.floor((tr - L) / (float) step));
+            int gy0 = Math.max(0, (int) Math.floor((tt - T) / (float) step)), gy1 = Math.min(gh - 1, (int) Math.floor((tb - T) / (float) step));
+            for (int gy = gy0; gy <= gy1; gy++)
+                for (int gx = gx0; gx <= gx1; gx++) {
+                    int id = gy * gw + gx;
+                    if (ok[id] && !inn[id]) { inn[id] = true; q[tail++] = id; }
+                }
+            if (tail == 0) return;
+            while (head < tail) {
+                int id = q[head++], cx = id % gw, cy = id / gw;
+                if (cx + 1 < gw && ok[id + 1] && !inn[id + 1]) { inn[id + 1] = true; q[tail++] = id + 1; }
+                if (cx > 0 && ok[id - 1] && !inn[id - 1]) { inn[id - 1] = true; q[tail++] = id - 1; }
+                if (cy + 1 < gh && ok[id + gw] && !inn[id + gw]) { inn[id + gw] = true; q[tail++] = id + gw; }
+                if (cy > 0 && ok[id - gw] && !inn[id - gw]) { inn[id - gw] = true; q[tail++] = id - gw; }
+            }
+            // รั่ว: ไหลชนขอบหน้าต่าง (ที่ไม่ใช่ขอบภาพ) เป็นแนวกว้าง (หางช่องแคบๆ ไม่นับ)
+            int bc = 0, per = 0;
+            if (T > 0) { per += gw; for (int gx = 0; gx < gw; gx++) if (inn[gx]) bc++; }
+            if (B < th - 1) { per += gw; for (int gx = 0; gx < gw; gx++) if (inn[(gh - 1) * gw + gx]) bc++; }
+            if (L > 0) { per += gh; for (int gy = 0; gy < gh; gy++) if (inn[gy * gw]) bc++; }
+            if (R < tw - 1) { per += gh; for (int gy = 0; gy < gh; gy++) if (inn[gy * gw + gw - 1]) bc++; }
+            if (per > 0 && bc > Math.max(4, per * 0.06)) return;
+            // ถมรูตัวอักษร
+            boolean[] out = new boolean[gw * gh];
+            head = 0; tail = 0;
+            for (int gx = 0; gx < gw; gx++) {
+                int a = gx, b = (gh - 1) * gw + gx;
+                if (!inn[a] && !out[a]) { out[a] = true; q[tail++] = a; }
+                if (!inn[b] && !out[b]) { out[b] = true; q[tail++] = b; }
+            }
+            for (int gy = 0; gy < gh; gy++) {
+                int a = gy * gw, b = gy * gw + gw - 1;
+                if (!inn[a] && !out[a]) { out[a] = true; q[tail++] = a; }
+                if (!inn[b] && !out[b]) { out[b] = true; q[tail++] = b; }
+            }
+            while (head < tail) {
+                int id = q[head++], cx = id % gw, cy = id / gw;
+                int[] nb = {cx + 1 < gw ? id + 1 : -1, cx > 0 ? id - 1 : -1, cy + 1 < gh ? id + gw : -1, cy > 0 ? id - gw : -1};
+                for (int n : nb) if (n >= 0 && !inn[n] && !out[n]) { out[n] = true; q[tail++] = n; }
+            }
+            long area = 0;
+            int mx0 = gw, mx1 = -1, my0 = gh, my1 = -1;
+            for (int gy = 0; gy < gh; gy++)
+                for (int gx = 0; gx < gw; gx++)
+                    if (!out[gy * gw + gx]) {
+                        area++;
+                        if (gx < mx0) mx0 = gx;
+                        if (gx > mx1) mx1 = gx;
+                        if (gy < my0) my0 = gy;
+                        if (gy > my1) my1 = gy;
+                    }
+            if (mx1 < 0) return;
+            double areaPx = (double) area * step * step;
+            if (areaPx > 0.6 * tw * th || areaPx < 0.5 * w * h) return;
+            if (L + mx0 * step > tl + 2 * step || L + (mx1 + 1) * step < tr - 2 * step
+                    || T + my0 * step > tt + 2 * step || T + (my1 + 1) * step < tb - 2 * step) return;     // ต้องครอบข้อความเดิม
+            float cx = Math.min(gw - 1f, Math.max(0f, ((tl + tr) / 2f - L) / step));
+            float cy = Math.min(gh - 1f, Math.max(0f, ((tt + tb) / 2f - T) / step));
+            if (out[(int) Math.floor(cy) * gw + (int) Math.floor(cx)]) {
+                cx = (mx0 + mx1 + 1) / 2f; cy = (my0 + my1 + 1) / 2f;
+                if (out[(int) Math.floor(cy) * gw + (int) Math.floor(cx)]) return;
+            }
+            // ช่องสี่เหลี่ยม: เต็มกรอบเกือบหมด → กล่องสี่เหลี่ยมทึบ ไม่ต้องใช้โพลีกอน
+            if (area >= 0.88 * (mx1 - mx0 + 1) * (my1 - my0 + 1)) {
+                int rx0 = L + mx0 * step + 2, ry0 = T + my0 * step + 2, rx1 = L + (mx1 + 1) * step - 2, ry1 = T + (my1 + 1) * step - 2;
+                o.put("shape", "rect");
+                o.put("ex0", rx0 / k / f);
+                o.put("ex1", rx1 / k / f);
+                o.put("ey0", ry0 / k / f + offsetY);
+                o.put("ey1", ry1 / k / f + offsetY);
+                return;
+            }
+            final int N = 120;
+            float px0 = L + cx * step, py0 = T + cy * step;
+            float[] raw = new float[N];
+            for (int i = 0; i < N; i++) {
+                double a = i * 2 * Math.PI / N, dx = Math.cos(a), dy = Math.sin(a);
+                float rr = 0;
+                while (true) {
+                    int gx = (int) Math.floor(cx + dx * (rr + 0.5)), gy = (int) Math.floor(cy + dy * (rr + 0.5));
+                    if (gx < 0 || gy < 0 || gx >= gw || gy >= gh || out[gy * gw + gx]) break;
+                    rr += 0.5f;
+                }
+                float rp = Math.max(0f, rr * step - 1.5f * step);
+                float lim = rr * step + 1.5f * step;
+                while (rp < lim) {
+                    int xx = Math.round((float) (px0 + dx * (rp + 0.5))) - L, yy = Math.round((float) (py0 + dy * (rp + 0.5))) - T;
+                    if (xx < 0 || yy < 0 || xx >= ww || yy >= hh) break;
+                    if (dist(d[yy * ww + xx], bg[0], bg[1], bg[2]) >= TOL) break;
+                    rp += 0.5f;
+                }
+                raw[i] = rp;
+            }
+            float[] rf = new float[N], rs = new float[N], ra = new float[N], rmed = new float[N];
+            for (int i = 0; i < N; i++)
+                rf[i] = Math.min(Math.min(Math.min(at(raw, i - 2), at(raw, i - 1)), Math.min(raw[i], at(raw, i + 1))), at(raw, i + 2));
+            for (int i = 0; i < N; i++) rs[i] = (at(rf, i - 1) + rf[i] + at(rf, i + 1)) / 3f;
+            for (int i = 0; i < N; i++) ra[i] = (at(raw, i - 2) + at(raw, i - 1) + raw[i] + at(raw, i + 1) + at(raw, i + 2)) / 5f;
+            float[] win = new float[13];
+            for (int i = 0; i < N; i++) {
+                for (int kk = -6; kk <= 6; kk++) win[kk + 6] = at(raw, i + kk);
+                java.util.Arrays.sort(win);
+                rmed[i] = win[6];
+            }
+            boolean[] good = new boolean[N];
+            for (int i = 0; i < N; i++) good[i] = raw[i] - rmed[i] <= Math.max(4f, Math.max(step * 1.5f, rmed[i] * 0.03f));
+            float lw = Math.max(2.2f, tw * 0.0035f);
+            List<Float> devs = new ArrayList<>();
+            for (int i = 0; i < N; i++) if (good[i] && raw[i] > ra[i]) devs.add(raw[i] - ra[i]);
+            if (!devs.isEmpty()) {
+                java.util.Collections.sort(devs);
+                lw = Math.max(lw, Math.min(8f, devs.get((int) (devs.size() * 0.9)) * 1.25f + 1.2f));
+            }
+            // สีเส้นขอบ: พิกเซลเข้มสุดในแถบนอกขอบ ถ้าเข้มสม่ำเสมอค่อยลากเส้นทับ
+            List<int[]> samp = new ArrayList<>();
+            for (int i = 0; i < N; i += 2) {
+                if (!good[i]) continue;
+                double a = i * 2 * Math.PI / N, dx = Math.cos(a), dy = Math.sin(a);
+                int best = -1;
+                float bl = 1e9f;
+                for (int t = 0; t <= 4 + step; t++) {
+                    int xx = Math.round((float) (px0 + dx * (raw[i] + t))) - L, yy = Math.round((float) (py0 + dy * (raw[i] + t))) - T;
+                    if (xx < 0 || yy < 0 || xx >= ww || yy >= hh) break;
+                    int p = d[yy * ww + xx];
+                    float lm = ((p >> 16) & 255) * 0.299f + ((p >> 8) & 255) * 0.587f + (p & 255) * 0.114f;
+                    if (lm < bl) { bl = lm; best = p; }
+                }
+                if (best != -1) samp.add(new int[]{(best >> 16) & 255, (best >> 8) & 255, best & 255});
+            }
+            String oc = null;
+            if (samp.size() >= 12) {
+                int[] med = new int[3];
+                for (int c = 0; c < 3; c++) {
+                    int[] vals = new int[samp.size()];
+                    for (int i = 0; i < vals.length; i++) vals[i] = samp.get(i)[c];
+                    java.util.Arrays.sort(vals);
+                    med[c] = vals[vals.length >> 1];
+                }
+                int dark = 0;
+                for (int[] sp : samp) if (sp[0] * 0.299 + sp[1] * 0.587 + sp[2] * 0.114 < 110) dark++;
+                if (dark >= 0.6 * samp.size() && med[0] * 0.299 + med[1] * 0.587 + med[2] * 0.114 < 110)
+                    oc = String.format(Locale.US, "#%02x%02x%02x", med[0], med[1], med[2]);
+            }
+            JSONArray poly = new JSONArray();
+            float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
+            for (int i = 0; i < N; i++) {
+                double a = i * 2 * Math.PI / N;
+                float rad = ((oc != null && good[i]) ? ra[i] : rs[i]) + 0.3f;
+                float x = (float) (px0 + Math.cos(a) * rad), y = (float) (py0 + Math.sin(a) * rad);
+                bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); by0 = Math.min(by0, y); by1 = Math.max(by1, y);
+                poly.put(Math.round(x / k / f * 10) / 10.0);
+                poly.put(Math.round((y / k / f + offsetY) * 10) / 10.0);
+            }
+            JSONArray sk = new JSONArray();
+            if (oc != null) {
+                int start = -1;
+                for (int i = 0; i <= 2 * N; i++) {
+                    boolean g = good[i % N];
+                    if (g && start < 0) start = i;
+                    if ((!g || i == 2 * N) && start >= 0) {
+                        if (i - start >= 6 && start < N) {
+                            JSONArray run = new JSONArray();
+                            for (int kk = start; kk < Math.min(i, start + N); kk++) {
+                                int j = kk % N;
+                                double a = j * 2 * Math.PI / N;
+                                float rad = ra[j] + lw * 0.45f;
+                                run.put(Math.round((px0 + Math.cos(a) * rad) / k / f * 10) / 10.0);
+                                run.put(Math.round(((py0 + Math.sin(a) * rad) / k / f + offsetY) * 10) / 10.0);
+                            }
+                            sk.put(run);
+                        }
+                        start = -1;
+                    }
+                }
+                o.put("oc", oc);
+            }
+            o.put("shape", "poly");
+            o.put("poly", poly);
+            o.put("sk", sk);
+            o.put("lw", Math.round(lw / k / f * 10) / 10.0);
+            o.put("ex0", bx0 / k / f);
+            o.put("ex1", bx1 / k / f);
+            o.put("ey0", by0 / k / f + offsetY);
+            o.put("ey1", by1 / k / f + offsetY);
         } catch (Exception ignored) { }
     }
 

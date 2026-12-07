@@ -791,9 +791,22 @@ public class MainActivity extends Activity implements Engine.Callback {
         return !key.isEmpty();
     }
 
+    /** คีย์สำรองเพิ่มเติม (บรรทัดละคีย์ ค่ายตรวจจากรูปแบบคีย์) ใช้ต่อเมื่อคีย์ก่อนหน้าโควต้าหมด */
+    private java.util.List<String[]> extraKeys() {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        for (String line : prefs.getString("keyExtra", "").split("\\r?\\n")) {
+            String k = line.trim();
+            if (k.isEmpty()) continue;
+            String p = Ai.detectProvider(k);
+            if (!p.isEmpty()) out.add(new String[]{p, k});
+        }
+        return out;
+    }
+
     private boolean aiReady() {
         if (!prefs.getBoolean("aiOn", true)) return false;
         if (usable(primaryProvider())) return true;
+        if (!extraKeys().isEmpty()) return true;
         if (!prefs.getBoolean("aiFailover", true)) return false;
         for (String p : Ai.PROVIDERS) if (usable(p)) return true;
         return false;
@@ -937,7 +950,7 @@ public class MainActivity extends Activity implements Engine.Callback {
             for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
                 if (k.startsWith("prog:")) continue;                      // ตำแหน่งอ่านค้าง ไม่ต้องสำรอง เยอะและไม่สำคัญ
-                if (!backupWithKeys && (k.startsWith("key:") || k.equals("syncKey") || k.equals("proxyKey"))) continue;
+                if (!backupWithKeys && (k.startsWith("key:") || k.equals("keyExtra") || k.equals("syncKey") || k.equals("proxyKey"))) continue;
                 Object v = e.getValue();
                 if (v instanceof Boolean) data.put(k, ((Boolean) v));
                 else if (v instanceof Integer) data.put(k, ((Integer) v));
@@ -1317,6 +1330,13 @@ public class MainActivity extends Activity implements Engine.Callback {
         });
 
         box.addView(failover);
+        box.addView(label("คีย์สำรองเพิ่มเติม (ไม่บังคับ)"));
+        box.addView(hint("วางคีย์เพิ่มได้ บรรทัดละ 1 คีย์ แอปดูค่ายจากรูปแบบคีย์ให้เอง (AIza… = Gemini, sk-ant-… = Claude, sk-… = OpenAI) "
+                + "ถ้าคีย์ข้างบนโควต้าหมดจะลองคีย์เหล่านี้ตามลำดับก่อนใช้ Google แปล"));
+        EditText extraKeysF = field(prefs.getString("keyExtra", ""), true);
+        extraKeysF.setHint("AIza…\nAIza…");
+        extraKeysF.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        box.addView(extraKeysF);
         box.addView(hint("ใส่คีย์ได้หลายค่าย: เลือกค่ายในช่องด้านบน วางคีย์ แล้วเลือกค่ายถัดไป คีย์ที่ใส่ไว้จะถูกจำทั้งหมด "
                 + "Gemini มีโควต้าฟรีทุกวัน ค่ายอื่นต้องเติมเงินในบัญชีของค่ายนั้น"));
 
@@ -1520,6 +1540,7 @@ public class MainActivity extends Activity implements Engine.Callback {
                     e.putBoolean("aiOn", on.isChecked());
                     e.putString("aiProvider", cur[0]);
                     e.putBoolean("aiFailover", failover.isChecked());
+                    e.putString("keyExtra", extraKeysF.getText().toString().trim());
                     e.putBoolean("prefetch", prefetch.isChecked());
                     e.putBoolean("aiOcr", aiOcr.isChecked());
                     e.putInt("fontSize", fontSpin.getSelectedItemPosition());
@@ -2051,6 +2072,12 @@ public class MainActivity extends Activity implements Engine.Callback {
             // Gemini: ถ้ารุ่นหลักโควต้าหมด ลองรุ่นเบาของ Gemini ก่อนไปค่ายอื่น
             if (p.equals("gemini") && !e.model.equals(Ai.GEMINI_LITE))
                 eps.add(new Ai.Endpoint(p, e.key, Ai.GEMINI_LITE, ""));
+        }
+        for (String[] x : extraKeys()) {
+            Ai.Endpoint e = new Ai.Endpoint(x[0], x[1], prefs.getString("model:" + x[0], ""), prefs.getString("base:" + x[0], ""));
+            eps.add(e);
+            if (x[0].equals("gemini") && !e.model.equals(Ai.GEMINI_LITE))
+                eps.add(new Ai.Endpoint(x[0], x[1], Ai.GEMINI_LITE, ""));
         }
         c.endpoints = Ai.dedupe(eps);
         if (c.endpoints.isEmpty()) return null;

@@ -26,12 +26,14 @@ android {
 
     // ใช้กุญแจเซ็นแอปตัวเดิมทุกครั้ง จะได้ติดตั้งเวอร์ชันใหม่ทับของเดิมได้ (ไม่ต้องลบแอป คีย์ AI และเว็บที่บันทึกไว้ไม่หาย)
     // repository ต้องเป็น Public เพื่อให้ลิงก์ดาวน์โหลดและการเช็กอัปเดตทำงาน (ในโค้ดไม่มีคีย์ AI ของคุณ คีย์อยู่ในมือถือเท่านั้น)
+    // ค่าเริ่มต้นคือกุญแจเดิมของโปรเจกต์ (เพื่อให้ผู้ใช้เดิมอัปเดตทับได้)
+    // ถ้าจะย้ายกุญแจไปเก็บเป็นความลับ ให้ตั้ง MT_STORE_PASSWORD / MT_KEY_ALIAS / MT_KEY_PASSWORD ใน GitHub Secrets (ดู README)
     signingConfigs {
         release {
             storeFile file('mangathai-release.jks')
-            storePassword 'mangathai123'
-            keyAlias 'mangathai'
-            keyPassword 'mangathai123'
+            storePassword System.getenv('MT_STORE_PASSWORD') ?: 'mangathai123'
+            keyAlias System.getenv('MT_KEY_ALIAS') ?: 'mangathai'
+            keyPassword System.getenv('MT_KEY_PASSWORD') ?: 'mangathai123'
         }
     }
 
