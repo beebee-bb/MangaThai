@@ -1,0 +1,61 @@
+{
+  "name": "MangaThai อ่านการ์ตูนแปลไทย",
+  "short_name": "MangaThai",
+  "description": "แปลการ์ตูนเป็นภาษาไทยด้วย AI ระบายทับตัวอักษรเดิมแล้วใส่ภาษาไทยลงในภาพ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "id": "./",
+  "background_color": "#10070d",
+  "theme_color": "#1a0a12",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "icon-192.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "share_target": {
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "images",
+          "accept": [
+            "image/*"
+          ]
+        }
+      ]
+    }
+  },
+  "categories": [
+    "entertainment",
+    "books"
+  ],
+  "shortcuts": [
+    {
+      "name": "เลือกภาพมาแปล",
+      "url": "./"
+    }
+  ]
+}
