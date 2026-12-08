@@ -1942,6 +1942,36 @@ public class MainActivity extends Activity implements Engine.Callback {
          .append(".badge{display:inline-block;background:#e0213a;color:#fff;font-size:10px;padding:1px 6px;border-radius:7px;margin-left:4px;vertical-align:middle}")
          .append(".note{color:#caa7b2;font-size:12px;margin-bottom:8px;line-height:1.4}")
          .append(".foot{text-align:center;color:#8d7580;font-size:13px;margin-top:18px}")
+         .append(".hero{position:relative;margin:4px 0 16px;border:1px solid #b96a70;border-radius:24px;overflow:hidden;")
+         .append("background:radial-gradient(circle at 15% 10%,#a61743,#190a13 70%);box-shadow:0 0 28px #d7194540}")
+         .append(".hero .art{height:260px;background-size:cover;background-position:center 44%;")
+         .append("-webkit-mask-image:linear-gradient(#000 78%,transparent);mask-image:linear-gradient(#000 78%,transparent)}")
+         .append(".hero .ttl{text-align:center;margin-top:-38px;position:relative;padding:0 12px 18px}")
+         .append(".logo{font:italic 700 42px Georgia,'Times New Roman',serif;text-shadow:0 0 18px #ff2858;margin:0;letter-spacing:0}")
+         .append(".logo b{color:#ff2858;font-weight:700}")
+         .append(".tag{letter-spacing:1px;color:#eeb5b9;margin:4px 0 0;font-size:14px}")
+         .append(".card{background:linear-gradient(145deg,#30121f,#130b12 65%);border:1px solid #ad6570;")
+         .append("box-shadow:inset 0 0 0 3px #190b14,0 8px 22px #0006}")
+         .append("h3{color:#ffc0ca;font-size:17px}")
+         .append(".feat{padding:10px;margin-top:24px}")
+         .append(".feat a{border:1px solid #94445a;border-radius:12px;background:#1b1019;font-weight:600}")
+         .append(".feat a:active{background:#790b2b;box-shadow:0 0 14px #ed174b66}")
+         .append(".stat .n{text-shadow:0 0 12px #ff285899}")
+         .append(".chip.on{background:linear-gradient(#ff335c,#970021);border-color:#ff9da7;box-shadow:0 0 12px #ed174b66}")
+         .append(".badge{background:linear-gradient(#ff335c,#970021)}")
+         .append(".ic{width:26px;height:26px;fill:none;stroke:#ff2858;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;")
+         .append("filter:drop-shadow(0 0 5px #ff285899)}")
+         .append("h3 .ic{width:19px;height:19px;vertical-align:-3px;margin-right:7px}")
+         .append("h3{display:flex;align-items:center;margin:24px 0 10px;letter-spacing:.3px}")
+         .append("h3:after{content:'';flex:1;height:1px;margin-left:10px;background:linear-gradient(90deg,#ad657088,transparent)}")
+         .append(".feat a .i{display:flex;justify-content:center;margin-bottom:7px}")
+         .append(".stats,.feat,.tsec,.tip{position:relative}")
+         .append(".stats:before,.feat:before,.tsec:before,.tip:before,.stats:after,.feat:after,.tsec:after,.tip:after{content:'\\2766';position:absolute;color:#e68c91;font-size:21px;pointer-events:none}")
+         .append(".stats:before,.feat:before,.tsec:before,.tip:before{top:-12px;left:10px}")
+         .append(".stats:after,.feat:after,.tsec:after,.tip:after{bottom:-12px;right:10px;transform:rotate(180deg)}")
+         .append(".stat+.stat{border-left:1px solid rgba(224,46,78,.22)}")
+         .append(".ed{letter-spacing:3px;font-size:11px;color:#eeb5b9;opacity:.85;margin-bottom:6px}")
+         .append(".hero:after{content:'';position:absolute;inset:0;border-radius:24px;box-shadow:inset 0 0 0 3px #190b14;pointer-events:none}")
          .append("#mwrap{position:fixed;" + mSide + ":6px;bottom:6px;width:" + mW + "px;z-index:60;animation:br 3.2s ease-in-out infinite}")
          .append("@keyframes br{50%{transform:translateY(-5px)}}")
          .append("#mascot{width:100%;display:block;cursor:pointer;filter:drop-shadow(0 6px 14px #000b);transition:transform .35s ease,opacity .35s;transform-origin:bottom " + mSide + "}")
@@ -1955,8 +1985,9 @@ public class MainActivity extends Activity implements Engine.Callback {
          .append("@keyframes fh{to{transform:translateY(-70px) scale(1.6);opacity:0}}")
          .append("@media(prefers-reduced-motion:reduce){#mwrap,#mascot{animation:none}}")
          .append("</style></head><body>")
-         .append("<div class='logo'>📖 Manga<b>Thai</b></div>")
-         .append("<div class='tag'>โลกแห่งมังงะที่เข้าใจคุณ ♥</div>");
+         .append("<div class='hero'><div class='art' style=\"background-image:url(").append(assetDataUri("hero.webp", "image/webp")).append(")\"></div>")
+         .append("<div class='ttl'><div class='ed'>✦ BLOOD MOON EDITION ✦</div><div class='logo'>Manga<b>Thai</b></div>")
+         .append("<div class='tag'>อ่าน ✦ แปล ✦ จัดเก็บ ✦ ครบในที่เดียว</div></div></div>");
 
         // สถิติจริงของผู้ใช้
         h.append("<div class='card stats' id='stats'>")
@@ -1967,17 +1998,17 @@ public class MainActivity extends Activity implements Engine.Callback {
 
         // ปุ่มลัดฟีเจอร์ (เฉพาะที่ใช้งานได้จริง)
         h.append("<div class='card feat'>")
-         .append("<a href='mtt://aisettings'><span class='i'>🤖</span>ตั้งค่า AI</a>")
-         .append("<a href='#stats'><span class='i'>📊</span>สถิติการอ่าน</a>")
-         .append("<a href='mtt://backup'><span class='i'>💾</span>สำรองข้อมูล</a>")
-         .append("<a href='mtt://restore'><span class='i'>♻️</span>กู้คืน</a>");
-        if (webAppUrl() != null) h.append("<a href='mtt://webapp'><span class='i'>🌐</span>เว็บแอป</a>");
-        if (Sync.configured(prefs)) h.append("<a href='mtt://sync'><span class='i'>🔄</span>ซิงค์</a>");
+         .append("<a href='mtt://aisettings'><span class='i'>").append(ic("cpu")).append("</span>ตั้งค่า AI</a>")
+         .append("<a href='#stats'><span class='i'>").append(ic("bars")).append("</span>สถิติการอ่าน</a>")
+         .append("<a href='mtt://backup'><span class='i'>").append(ic("save")).append("</span>สำรองข้อมูล</a>")
+         .append("<a href='mtt://restore'><span class='i'>").append(ic("undo")).append("</span>กู้คืน</a>");
+        if (webAppUrl() != null) h.append("<a href='mtt://webapp'><span class='i'>").append(ic("book")).append("</span>คู่มือ / เว็บแอป</a>");
+        if (Sync.configured(prefs)) h.append("<a href='mtt://sync'><span class='i'>").append(ic("sync")).append("</span>ซิงค์</a>");
         h.append("</div>");
 
         JSONArray hist = history();
         if (hist.length() > 0) {
-            h.append("<h3>📖 อ่านต่อ</h3>");
+            h.append("<h3>").append(ic("play")).append("อ่านต่อ</h3>");
             for (int i = 0; i < hist.length() && i < 10; i++) {
                 JSONObject o = hist.optJSONObject(i);
                 if (o == null) continue;
@@ -1997,7 +2028,7 @@ public class MainActivity extends Activity implements Engine.Callback {
         // 📚 คลังของฉัน
         java.util.List<JSONObject> lib = Library.list(prefs, libFilter);
         if (Library.all(prefs).length() > 0) {
-            h.append("<h3>📚 คลังของฉัน</h3><div class='chips'>");
+            h.append("<h3>").append(ic("shelf")).append("คลังของฉัน</h3><div class='chips'>");
             String[] fc = {"", "reading", "fav", "hold", "finished"};
             String[] fn = {"ทั้งหมด", "กำลังอ่าน", "โปรด", "พักไว้", "อ่านจบ"};
             for (int i = 0; i < fc.length; i++) {
@@ -2022,7 +2053,7 @@ public class MainActivity extends Activity implements Engine.Callback {
 
         java.util.List<JSONObject> offl = Offline.list(this);
         if (!offl.isEmpty()) {
-            h.append("<h3>💾 อ่านออฟไลน์</h3>");
+            h.append("<h3>").append(ic("disk")).append("อ่านออฟไลน์</h3>");
             for (JSONObject o : offl) {
                 h.append("<div class='card bm'><a href=\"mtt://offline?id=").append(esc(o.optString("id"))).append("\" style='text-decoration:none;color:#f3e3e8'>")
                  .append(esc(o.optString("title", "ไม่มีชื่อ")))
@@ -2034,7 +2065,7 @@ public class MainActivity extends Activity implements Engine.Callback {
 
         JSONArray b = bookmarks();
         if (b.length() > 0) {
-            h.append("<h3>☆ เว็บที่บันทึกไว้</h3>");
+            h.append("<h3>").append(ic("star")).append("เว็บที่บันทึกไว้</h3>");
             for (int i = b.length() - 1; i >= 0; i--) {
                 JSONObject o = b.optJSONObject(i);
                 String u2 = o.optString("u"), t = o.optString("t");
@@ -2045,7 +2076,7 @@ public class MainActivity extends Activity implements Engine.Callback {
         }
 
         // 🔑 สมัครคีย์ AI ได้ที่ไหน
-        h.append("<h3>🔑 สมัครคีย์ AI ได้ที่ไหน</h3>")
+        h.append("<h3>").append(ic("key")).append("สมัครคีย์ AI ได้ที่ไหน</h3>")
          .append("<div class='card tsec'><table class='tbl'>")
          .append("<tr><th>ค่าย</th><th>สมัครคีย์</th><th>หมายเหตุ</th></tr>")
          .append("<tr><td>Claude<span class='badge'>แนะนำ</span></td><td><a href='https://console.anthropic.com/settings/keys'>console.anthropic.com</a></td><td>สำนวนสวยที่สุด</td></tr>")
@@ -2055,17 +2086,18 @@ public class MainActivity extends Activity implements Engine.Callback {
          .append("</table></div>");
 
         // 💰 ค่าใช้จ่ายโดยประมาณ (คำนวณจากโทเคน)
-        h.append("<h3>💰 ค่าใช้จ่ายโดยประมาณ (ต่อ 1 ตอน)</h3>")
+        h.append("<h3>").append(ic("coin")).append("ค่าใช้จ่ายโดยประมาณ (ต่อ 1 ตอน)</h3>")
          .append("<div class='card tsec'>")
-         .append("<div class='note'>คิดจาก ~30 ภาพ/ตอน · ภาพละ ~2,000 โทเคนเข้า + 500 ออก รวม ~75,000 โทเคน/ตอน<br>(ตอนที่ยาวมาก/เว็บตูนแนวตั้งจะใช้มากกว่านี้ · ราคาจริงเช็กที่หน้าค่าย)</div>")
+         .append("<div class='note'>คิดจาก 1 ตอน = 150 ภาพ ราว 100 กล่องข้อความ · ราคาประมาณ ดูตัวเลขล่าสุดและวิธีประหยัดในคู่มือ (เว็บแอป)</div>")
          .append("<table class='tbl'>")
-         .append("<tr><th>รุ่น</th><th>ต่อตอน</th><th>$5 อ่านได้</th></tr>")
-         .append("<tr><td>Claude Sonnet<span class='badge'>แนะนำ</span></td><td>~$0.40 (฿14)</td><td>~12 ตอน</td></tr>")
-         .append("<tr><td>Claude Haiku</td><td>~$0.11 (฿4)</td><td>~45 ตอน</td></tr>")
-         .append("<tr><td>Gemini Flash</td><td>~$0.06 (฿2)</td><td>~80 ตอน</td></tr>")
-         .append("<tr><td>Gemini Flash-Lite</td><td>~$0.02 (฿0.7)</td><td>~250 ตอน</td></tr>")
-         .append("<tr><td>Gemini โควตาฟรี</td><td>ฟรี</td><td>จำกัดครั้ง/นาที/วัน</td></tr>")
-         .append("<tr><td>ออฟไลน์ (Ollama)</td><td>ฟรี</td><td>ต้องมีการ์ดจอแรง</td></tr>")
+         .append("<tr><th>รุ่น</th><th>ต่อตอน</th></tr>")
+         .append("<tr><td>Claude Haiku 5.5<span class='badge'>ถูกสุด</span></td><td>~฿1.3</td></tr>")
+         .append("<tr><td>DeepSeek</td><td>~฿2.5</td></tr>")
+         .append("<tr><td>Gemini Flash-Lite</td><td>~฿4.2</td></tr>")
+         .append("<tr><td>GPT-5.4 mini</td><td>~฿12</td></tr>")
+         .append("<tr><td>Gemini 3.5 Flash</td><td>~฿19</td></tr>")
+         .append("<tr><td>Claude Sonnet 5.5</td><td>~฿27</td></tr>")
+         .append("<tr><td>Gemini / Groq / OpenRouter (โควตาฟรี)</td><td>ฟรี (จำกัดต่อวัน)</td></tr>")
          .append("</table></div>");
 
         h.append("<div class='card tip'><b>วิธีใช้</b><ul>")
@@ -2109,6 +2141,40 @@ public class MainActivity extends Activity implements Engine.Callback {
         h.append("</body></html>");
         web.loadDataWithBaseURL(null, h.toString(), "text/html", "UTF-8", null);
         urlBar.setText("");
+    }
+
+    /** ไอคอนเส้นสีแดง (SVG) ใช้แทนอีโมจิในหน้าแรก ให้เข้าธีมดำ-แดง */
+    private static String ic(String name) {
+        String d;
+        switch (name) {
+            case "cpu": d = "<rect x='4' y='4' width='16' height='16' rx='2'/><rect x='9' y='9' width='6' height='6'/><path d='M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3'/>"; break;
+            case "bars": d = "<path d='M12 20V10M18 20V4M6 20v-6'/>"; break;
+            case "save": d = "<path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3'/>"; break;
+            case "undo": d = "<path d='M1 4v6h6'/><path d='M3.51 15a9 9 0 1 0 2.13-9.36L1 10'/>"; break;
+            case "book": d = "<path d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20'/><path d='M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'/>"; break;
+            case "sync": d = "<path d='M23 4v6h-6M1 20v-6h6'/><path d='M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15'/>"; break;
+            case "play": d = "<circle cx='12' cy='12' r='10'/><path d='M10 8l6 4-6 4z'/>"; break;
+            case "shelf": d = "<path d='M21 8v13H3V8M1 3h22v5H1zM10 12h4'/>"; break;
+            case "disk": d = "<path d='M22 12H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'/><path d='M6 16h.01M10 16h.01'/>"; break;
+            case "star": d = "<polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/>"; break;
+            case "key": d = "<circle cx='7.5' cy='15.5' r='4.5'/><path d='M10.7 12.3L21 2M16 7l3 3M14 9l2 2'/>"; break;
+            case "coin": d = "<circle cx='12' cy='12' r='10'/><path d='M15 9.5c0-1.4-1.3-2.5-3-2.5s-3 1.1-3 2.5 1.3 2.2 3 2.5 3 1.1 3 2.5-1.3 2.5-3 2.5-3-1.1-3-2.5M12 5v2M12 17v2'/>"; break;
+            default: d = ""; break;
+        }
+        return "<svg class='ic' viewBox='0 0 24 24'>" + d + "</svg>";
+    }
+
+    /** อ่านไฟล์รูปใน assets เป็น data URI (ใช้ใส่ภาพหัวหน้าแรก) */
+    private String assetDataUri(String name, String mime) {
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int r;
+            while ((r = in.read(b)) != -1) o.write(b, 0, r);
+            return "data:" + mime + ";base64," + android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private String readAsset(String name) {
