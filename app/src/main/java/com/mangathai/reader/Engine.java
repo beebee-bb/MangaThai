@@ -414,6 +414,7 @@ class Engine {
             growErase(tile, r, k, f, offsetY, o);
             floodBubble(tile, r, k, f, offsetY, o);
             shapeBubble(tile, r, k, f, offsetY, o);
+            frameBubble(tile, r, k, f, offsetY, o);                  // ตัวสำรอง: กล่องที่มีเส้นขอบสี่เหลี่ยมจริง
             items.add(o);
         }
 
@@ -1033,6 +1034,121 @@ class Engine {
             o.put("ey0", by0 / k / f + offsetY);
             o.put("ey1", by1 / k / f + offsetY);
         } catch (Exception ignored) { }
+    }
+
+    /**
+     * ตัวสำรองเมื่อ floodBubble/shapeBubble ไม่เจอรูปทรง (เช่น กล่องบรรยายสี่เหลี่ยมที่มีเส้นขอบวางบนภาพวาด):
+     * ไล่สแกนออกไปจากข้อความทั้ง 4 ด้านจนเจอ "เส้นขอบเข้มต่อเนื่อง" แล้วเอาพื้นที่ในกรอบนั้นเป็นช่องจริง
+     * ต้องเจอครบ 4 ด้าน เส้นขอบตรงยาวเต็มด้าน และในกรอบเป็นสีพื้นเป็นส่วนใหญ่ ไม่งั้นไม่ทำอะไร
+     * ผลที่ใส่ใน o: shape="rect", ex0..ey1 = พื้นที่ในกรอบ (ไม่รวมเส้นขอบ จึงไม่ทับเส้นขอบเดิมของภาพ)
+     */
+    private static void frameBubble(Bitmap tile, Rect r, float k, float f, int offsetY, JSONObject o) {
+        try {
+            if (o.has("shape")) return;
+            int tw = tile.getWidth(), th = tile.getHeight();
+            int L = Math.max(0, Math.round(r.left * k)), T = Math.max(0, Math.round(r.top * k));
+            int R = Math.min(tw - 1, Math.round(r.right * k)), B = Math.min(th - 1, Math.round(r.bottom * k));
+            int w = R - L, h = B - T;
+            if (w < 8 || h < 8) return;
+            // สีพื้นกรอบ = สีที่พบมากสุดในกรอบข้อความ (ตัวอักษรเป็นส่วนน้อย)
+            int[] cnt = new int[4096];
+            long[] rs = new long[4096], gs = new long[4096], bs = new long[4096];
+            int n = 0, sx = Math.max(1, w / 50), sy = Math.max(1, h / 25);
+            for (int y = T; y <= B; y += sy)
+                for (int x = L; x <= R; x += sx) {
+                    int p = tile.getPixel(x, y);
+                    int rr = (p >> 16) & 255, gg = (p >> 8) & 255, bb = p & 255;
+                    int q = ((rr >> 4) << 8) | ((gg >> 4) << 4) | (bb >> 4);
+                    cnt[q]++; rs[q] += rr; gs[q] += gg; bs[q] += bb; n++;
+                }
+            int best = 0;
+            for (int i = 1; i < 4096; i++) if (cnt[i] > cnt[best]) best = i;
+            if (n == 0 || cnt[best] < 0.4f * n) return;
+            int br = (int) (rs[best] / cnt[best]), bg = (int) (gs[best] / cnt[best]), bb0 = (int) (bs[best] / cnt[best]);
+            int maxD = Math.max(w, h) + 24;
+            int dl = scanFrame(tile, L, T, R, B, 0, br, bg, bb0, maxD);
+            int dr = scanFrame(tile, L, T, R, B, 1, br, bg, bb0, maxD);
+            int dt = scanFrame(tile, L, T, R, B, 2, br, bg, bb0, maxD);
+            int db = scanFrame(tile, L, T, R, B, 3, br, bg, bb0, maxD);
+            if (dl < 0 || dr < 0 || dt < 0 || db < 0) return;
+            int bx0 = L - dl, bx1 = R + dr, by0 = T - dt, by1 = B + db;          // ตำแหน่งเส้นขอบ (พิกเซลแรกที่เจอ)
+            if (bx0 < 0 || by0 < 0 || bx1 >= tw || by1 >= th) return;
+            if ((double) (bx1 - bx0) * (by1 - by0) > 0.6 * tw * th) return;
+            // เส้นขอบต้องตรงยาวเต็มด้าน (ไม่ใช่แค่จุดเข้มๆ ในภาพวาด)
+            int ex = Math.max(2, (bx1 - bx0) / 20), ey = Math.max(2, (by1 - by0) / 20);
+            if (borderFrac(tile, bx0 + ex, by0, bx1 - ex, by0, 0, 1, br, bg, bb0) < 0.85f) return;
+            if (borderFrac(tile, bx0 + ex, by1, bx1 - ex, by1, 0, -1, br, bg, bb0) < 0.85f) return;
+            if (borderFrac(tile, bx0, by0 + ey, bx0, by1 - ey, 1, 0, br, bg, bb0) < 0.85f) return;
+            if (borderFrac(tile, bx1, by0 + ey, bx1, by1 - ey, -1, 0, br, bg, bb0) < 0.85f) return;
+            // ในกรอบต้องเป็นสีพื้นเป็นส่วนใหญ่ (ที่เหลือคือตัวอักษร)
+            int near = 0, tot = 0, ix = Math.max(1, (bx1 - bx0) / 50), iy = Math.max(1, (by1 - by0) / 25);
+            for (int y = by0 + 4; y < by1 - 3; y += iy)
+                for (int x = bx0 + 4; x < bx1 - 3; x += ix) {
+                    tot++;
+                    if (dist(tile.getPixel(x, y), br, bg, bb0) < 60) near++;
+                }
+            if (tot < 12 || near < 0.6f * tot) return;
+            int m = 3;                                                          // ถอยจากเส้นขอบ ไม่ทับเส้น
+            int rx0 = bx0 + m, rx1 = bx1 - m, ry0 = by0 + m, ry1 = by1 - m;
+            rx0 = Math.min(rx0, L); rx1 = Math.max(rx1, R); ry0 = Math.min(ry0, T); ry1 = Math.max(ry1, B);
+            o.put("shape", "rect");
+            o.put("ex0", rx0 / k / f);
+            o.put("ex1", rx1 / k / f);
+            o.put("ey0", ry0 / k / f + offsetY);
+            o.put("ey1", ry1 / k / f + offsetY);
+            o.put("bg", String.format(Locale.US, "#%02x%02x%02x", br, bg, bb0));
+            o.put("u", 0.95);
+            o.put("fb", 1);
+        } catch (Exception ignored) { }
+    }
+
+    /** เส้นตรงนี้เป็นเส้นขอบไหม: สัดส่วนจุดที่ต่างจากสีพื้นมาก (เข้มชัด) */
+    private static float borderFrac(Bitmap tile, int x1, int y1, int x2, int y2, int ix, int iy, int br, int bg, int bb) {
+        int steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        if (steps < 1) return 0f;
+        int st = Math.max(1, steps / 80), n = 0, hit = 0;
+        for (int s = 0; s <= steps; s += st) {
+            int x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps;
+            n++;
+            boolean any = false;
+            // เส้นขอบอาจเอียง/หนา 1-3 พิกเซล: ดูเพื่อนบ้านข้างๆ ด้วย
+            for (int d = -1; d <= 1 && !any; d++) {
+                int xx = (y1 == y2) ? x : x + d, yy = (y1 == y2) ? y + d : y;
+                if (xx < 0 || yy < 0 || xx >= tile.getWidth() || yy >= tile.getHeight()) continue;
+                if (dist(tile.getPixel(xx, yy), br, bg, bb) >= 150) any = true;
+            }
+            // ด้านในของเส้นขอบ (ห่างเข้าไป 4 พิกเซล) ต้องเป็นสีพื้นกรอบด้วย ไม่งั้นเป็นแค่ส่วนมืดของภาพนอกวงคำพูดโค้งๆ
+            int px = x + 4 * ix, py = y + 4 * iy;
+            if (any && px >= 0 && py >= 0 && px < tile.getWidth() && py < tile.getHeight()
+                    && dist(tile.getPixel(px, py), br, bg, bb) < 60) hit++;
+        }
+        return (float) hit / n;
+    }
+
+    /**
+     * ไล่ออกจากกรอบข้อความไปทิศหนึ่ง (0=ซ้าย 1=ขวา 2=บน 3=ล่าง) จนเจอเส้นขอบเข้มต่อเนื่อง
+     * คืนระยะจากกรอบข้อความถึงเส้นขอบ หรือ -1 ถ้าก่อนถึงเส้นขอบเจอพื้นไม่ใช่สีพื้นกรอบ (ทะลุไปในภาพวาด)
+     */
+    private static int scanFrame(Bitmap tile, int L, int T, int R, int B, int dir, int br, int bg, int bb, int maxD) {
+        int tw = tile.getWidth(), th = tile.getHeight(), bad = 0;
+        for (int off = 2; off <= maxD; off++) {
+            int x1, y1, x2, y2;
+            if (dir == 0) { x1 = x2 = L - off; y1 = T; y2 = B; }
+            else if (dir == 1) { x1 = x2 = R + off; y1 = T; y2 = B; }
+            else if (dir == 2) { y1 = y2 = T - off; x1 = L; x2 = R; }
+            else { y1 = y2 = B + off; x1 = L; x2 = R; }
+            if (x1 < 0 || y1 < 0 || x2 >= tw || y2 >= th || x1 >= tw || y1 >= th) return -1;
+            int steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)), st = Math.max(1, steps / 40), n = 0, edge = 0, near = 0;
+            for (int s = 0; s <= steps; s += st) {
+                int x = x1 + (steps == 0 ? 0 : (x2 - x1) * s / steps), y = y1 + (steps == 0 ? 0 : (y2 - y1) * s / steps);
+                int d = dist(tile.getPixel(x, y), br, bg, bb);
+                n++;
+                if (d >= 150) edge++; else if (d < 60) near++;
+            }
+            if (n > 0 && edge >= 0.8f * n) return off;                 // เจอเส้นขอบ
+            if (n > 0 && near < 0.35f * n) { if (++bad > 4) return -1; } else bad = 0;   // ทะลุไปเจอภาพวาด
+        }
+        return -1;
     }
 
     private static int[] rgb(String hex) {

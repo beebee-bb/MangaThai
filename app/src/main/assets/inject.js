@@ -194,6 +194,8 @@
     return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   }
 
+  // ทรงช่องใหม่แบบมน: มุมโค้งน้อยกว่าวงรีเต็ม + ขยายกรอบ 1.26 เท่า มุมกรอบข้อความเดิมจึงอยู่ในช่องทั้งหมด (วงรีเต็มทำให้ตัวอักษรเดิมโผล่ตรงมุม)
+  var ROUND_R = '30% / 34%';
   var PUNCT = /^[\s.\u2026\u00b7\u30fb\u3002\u3001,!?\uff01\uff1f~\uff5e\-\u2014\u2013_*]+$/;
 
   // กล่องคำแปลมี 3 แบบ: poly = ระบายตามรูปทรงช่องจริง (SVG) · rect = กล่องสี่เหลี่ยมทึบ (ช่องบรรยาย)
@@ -234,7 +236,7 @@
       var wide = (it.x1 - it.x0) / Math.max(1, it.y1 - it.y0) > 3.2;
       box.style.background = bg;
       box.style.border = '2px solid #111';
-      box.style.borderRadius = wide ? '14px' : '50%';
+      box.style.borderRadius = wide ? '14px' : ROUND_R;
       box.style.boxShadow = 'none';
       box.style.textShadow = '';
       box.__mode = 'new'; box.__round = !wide;
@@ -404,7 +406,7 @@
           paint(el, d);
           el.__mode = 'new'; el.__round = true; el.__noGrow = false;
           el.style.background = '#ffffff'; el.style.color = '#111111'; el.style.border = '2px solid #111';
-          el.style.borderRadius = '50%'; el.style.overflow = 'hidden';
+          el.style.borderRadius = ROUND_R; el.style.overflow = 'hidden';
           layoutBox(el, d, sx, sy, w, h);
         }
         return;
@@ -424,7 +426,7 @@
     var bw = (X1 - X0) * sx + pad * 2;
     var bh = (Y1 - Y0) * sy + pad * 2;
     var cx = (X0 + X1) / 2 * sx, cy = (Y0 + Y1) / 2 * sy;
-    if (el.__mode === 'new') { bw *= 1.12; bh *= 1.1; }      // ช่องใหม่คลุมข้อความเดิมให้พ้น
+    if (el.__mode === 'new') { if (el.__round) { bw *= 1.26; bh *= 1.24; } else { bw *= 1.12; bh *= 1.1; } }   // ช่องใหม่คลุมข้อความเดิมให้พ้น (ทรงมน: เผื่อมุมโค้งให้คลุมมุมกรอบข้อความเดิมด้วย)
     // ช่องคำพูดแนวตั้ง (ญี่ปุ่น/จีน) แคบเกินสำหรับภาษาไทย → ขยายออกด้านข้าง
     bw = Math.max(bw, Math.min(bh * 0.8, w * 0.45), 56);
     bh = Math.max(bh, 22);
