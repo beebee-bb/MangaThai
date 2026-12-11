@@ -221,17 +221,11 @@
       box.__mode = 'poly'; box.__round = false; box.__noGrow = true;
     } else if (u >= 0.6 && it.shape === 'rect') {
       box.style.background = bg;
-      box.style.borderRadius = '3px';
+      box.style.border = '2px solid #111';                       // ขอบดำเสมอ
+      box.style.borderRadius = '4px';
       box.style.boxShadow = 'none';
       box.style.textShadow = '';
       box.__mode = 'rect'; box.__round = false;
-    } else if (it.sfx) {
-      box.style.background = bg;
-      box.style.opacity = '0.88';
-      box.style.borderRadius = '12px';
-      box.style.boxShadow = 'none';
-      box.style.textShadow = cfg.outline ? '0 0 2px ' + bg + ',0 0 2px ' + bg + ',0 0 3px ' + bg : '';
-      box.__mode = 'new'; box.__round = false;
     } else {
       var wide = (it.x1 - it.x0) / Math.max(1, it.y1 - it.y0) > 3.2;
       box.style.background = bg;
@@ -346,18 +340,11 @@
     var pg = document.createElementNS(NS, 'polygon');
     pg.setAttribute('points', pts.join(' '));
     pg.setAttribute('fill', d.bg || '#ffffff');
+    pg.setAttribute('stroke', '#111');                               // ขอบดำรอบรูปทรงจริง
+    pg.setAttribute('stroke-width', '2.2');
+    pg.setAttribute('stroke-linejoin', 'round');
+    pg.setAttribute('vector-effect', 'non-scaling-stroke');
     svg.appendChild(pg);
-    if (d.oc && d.sk) d.sk.forEach(function (run) {
-      var pl = document.createElementNS(NS, 'polyline'), pp = [];
-      for (var j = 0; j < run.length; j += 2) pp.push((run[j] - bx0).toFixed(1) + ',' + (run[j + 1] - by0).toFixed(1));
-      pl.setAttribute('points', pp.join(' '));
-      pl.setAttribute('fill', 'none');
-      pl.setAttribute('stroke', d.oc);
-      pl.setAttribute('stroke-width', d.lw || 2.5);
-      pl.setAttribute('stroke-linecap', 'round');
-      pl.setAttribute('stroke-linejoin', 'round');
-      svg.appendChild(pl);
-    });
     return svg;
   }
   function overflowed(el) {
@@ -421,22 +408,22 @@
     var pad = 5, X0 = d.x0, X1 = d.x1, Y0 = d.y0, Y1 = d.y1;
     if (el.__mode === 'rect' && d.ex0 != null && d.ex1 > d.ex0 && d.ey1 > d.ey0) {
       X0 = Math.min(X0, d.ex0); X1 = Math.max(X1, d.ex1); Y0 = Math.min(Y0, d.ey0); Y1 = Math.max(Y1, d.ey1);
-      pad = 1;
+      pad = 3;                                   // เลยออกไปคลุมเส้นขอบเดิมของช่อง ไม่ให้เศษเส้นโผล่
     }
     var bw = (X1 - X0) * sx + pad * 2;
     var bh = (Y1 - Y0) * sy + pad * 2;
     var cx = (X0 + X1) / 2 * sx, cy = (Y0 + Y1) / 2 * sy;
     if (el.__mode === 'new') { if (el.__round) { bw *= 1.26; bh *= 1.24; } else { bw *= 1.12; bh *= 1.1; } }   // ช่องใหม่คลุมข้อความเดิมให้พ้น (ทรงมน: เผื่อมุมโค้งให้คลุมมุมกรอบข้อความเดิมด้วย)
     // ช่องคำพูดแนวตั้ง (ญี่ปุ่น/จีน) แคบเกินสำหรับภาษาไทย → ขยายออกด้านข้าง
-    bw = Math.max(bw, Math.min(bh * 0.8, w * 0.45), 56);
-    bh = Math.max(bh, 22);
+    bw = Math.max(bw, Math.min(bh * 0.8, w * 0.45), 72);
+    bh = Math.max(bh, 32);
     bw = Math.min(bw, w); bh = Math.min(bh, h);
     el.style.left = Math.max(0, Math.min(w - bw, cx - bw / 2)) + 'px';
     el.style.top = Math.max(0, Math.min(h - bh, cy - bh / 2)) + 'px';
     el.style.width = bw + 'px';
     el.style.height = bh + 'px';
     // ช่องทรงกลม/วงรี: เว้นขอบในให้ข้อความอยู่ในวงจริง ไม่หลุดไปตรงมุม
-    el.style.padding = el.__round ? Math.max(2, Math.round(bh * 0.12)) + 'px ' + Math.max(3, Math.round(bw * 0.12)) + 'px' : '';
+    el.style.padding = padFor(el, bw, bh);
     el.__baseH = bh + 'px';
     fit(el);
   }
@@ -464,25 +451,51 @@
     });
   }
 
-  // หาขนาดตัวอักษรใหญ่สุดที่ใส่ลงกล่องได้ทั้งหมด ถ้าเล็กสุดแล้วยังไม่พอ ยืดกล่องลงแทนการตัดข้อความทิ้ง
+  // ช่วงขนาดตัวอักษรที่อ่านง่าย คิดจากความกว้างภาพที่แสดงจริง (px หน้าจอ): ต่ำสุดไม่เล็กกว่า ~13px
+  function fontRange(el) {
+    var L = el.parentElement, lw = (L && L.offsetWidth) || 400, sc = cfg.fontScale || 1;
+    var pref = Math.max(15, Math.min(28, Math.round(lw * 0.042))) * sc;
+    var min = Math.max(10, Math.round(Math.max(13, Math.min(20, Math.round(lw * 0.034)), Math.round(pref * 0.9)) * Math.min(1, sc)));
+    return { pref: pref, max: pref * 1.3, min: min, lw: lw, lh: (L && L.offsetHeight) || 600 };
+  }
+  // ช่องทรงมนเว้นขอบในให้ข้อความอยู่ในวงจริง ไม่หลุดไปตรงมุม
+  function padFor(el, bw, bh) {
+    return el.__round ? Math.max(2, Math.round(bh * 0.12)) + 'px ' + Math.max(3, Math.round(bw * 0.12)) + 'px' : '';
+  }
+  // หาขนาดตัวอักษรใหญ่สุด (ไม่เกินขนาดที่อ่านสบาย) ที่ใส่ลงกล่องได้ ถ้าลงไปถึงขนาดต่ำสุดที่อ่านง่ายแล้วยังไม่พอ
+  // ให้ "ขยายกล่อง" (กว้างก่อน แล้วค่อยสูง) แทนการย่อตัวอักษรจนเล็ก กล่องช่องเดิม (poly) ไม่ขยาย ผู้เรียกจะเปลี่ยนเป็นช่องใหม่เอง
   function fit(el) {
     var inner = el.querySelector('.mtt-in');
     if (!inner) return;
     if (el.__baseH) el.style.height = el.__baseH;          // คืนความสูงเดิมก่อนวัดใหม่
     el.__baseH = el.style.height;
-    // วัดจาก "พื้นที่เนื้อหาจริง" (หักระยะ padding ที่ position เว้นไว้ให้ข้อความอยู่ในวงสี)
-    var cs = getComputedStyle(el);
-    var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-    var padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    var avail = el.clientHeight - padY, w = el.clientWidth - padX;
-    var sc = cfg.fontScale || 1;
-    var size = Math.max(9, Math.min(24 * sc, Math.round((el.clientHeight - padY) * 0.5 * sc)));
-    el.style.fontSize = size + 'px';
-    while (size > 8 && (inner.offsetHeight > avail || inner.scrollWidth > w + 1)) {
-      size -= 1;
-      el.style.fontSize = size + 'px';
+    var z = fontRange(el);
+    function room() {
+      var cs = getComputedStyle(el);
+      var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      var padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      return { padY: padY, avail: el.clientHeight - padY, w: el.clientWidth - padX };
     }
-    if (inner.offsetHeight > avail && !el.__noGrow) el.style.height = (inner.offsetHeight + padY + 6) + 'px';
+    function over() { var r = room(); return inner.offsetHeight > r.avail || inner.scrollWidth > r.w + 1; }
+    var r0 = room();
+    var size = Math.round(Math.max(z.pref, Math.min(z.max, r0.avail * 0.5)));
+    el.style.fontSize = size + 'px';
+    while (size > z.min && over()) { size -= 1; el.style.fontSize = size + 'px'; }
+    if (el.__noGrow || !over()) return;
+    // ยังล้นที่ขนาดต่ำสุด → ขยายกล่อง (คงจุดกึ่งกลาง ไม่ล้นขอบภาพ)
+    for (var g = 0; g < 18 && over(); g++) {
+      var r = room(), bw = el.offsetWidth, bh = el.offsetHeight, nw = bw, nh = bh;
+      if (inner.scrollWidth > r.w + 1) nw = Math.min(z.lw, bw * 1.18);
+      else if (bw < z.lw * 0.88 && bw / bh < 3) nw = Math.min(z.lw * 0.9, bw * 1.14);
+      else nh = Math.min(z.lh, Math.max(bh + 4, inner.offsetHeight + r.padY + 8));
+      if (nw === bw && nh === bh) break;
+      var nx = Math.max(0, Math.min(z.lw - nw, el.offsetLeft - (nw - bw) / 2));
+      var ny = Math.max(0, Math.min(z.lh - nh, el.offsetTop - (nh - bh) / 2));
+      el.style.left = nx + 'px'; el.style.top = ny + 'px';
+      el.style.width = nw + 'px'; el.style.height = nh + 'px';
+      el.style.padding = padFor(el, nw, nh);
+      el.__baseH = nh + 'px';
+    }
   }
 
   // ---------- หาภาพ ----------

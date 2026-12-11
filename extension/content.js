@@ -146,15 +146,15 @@
     if (Math.abs(lum(col.bg) - lum(col.fg)) < 0.35) fg = lum(col.bg) > 0.5 ? '#111111' : '#f5f5f5';
     box.style.color = fg;
     box.style.background = bg;
-    box.style.textShadow = '0 0 2px ' + bg + ',0 0 3px ' + bg;
-    box.style.border = '2px solid #141414';    // ขอบดำเหมือนกรอบต้นฉบับ
+    box.style.textShadow = 'none';
+    box.style.border = '2px solid #111';       // ขอบดำเสมอ
     if (shape === 'round') {
       box.style.borderRadius = '48%';
-      box.style.boxShadow = '0 0 3px 2px ' + bg;
+      box.style.boxShadow = 'none';
       box.__round = true;                      // เว้นขอบในให้ข้อความอยู่ในวง
     } else {
       box.style.borderRadius = '6px';
-      box.style.boxShadow = '0 0 2px 1px ' + bg;
+      box.style.boxShadow = 'none';
       box.__round = false;
     }
   }
@@ -238,79 +238,40 @@
     layer.style.height = img.offsetHeight + 'px';
   }
 
-  // ตัวอักษรขอบหนา ไม่มีกล่อง (สำหรับข้อความบนลายภาพยุ่งๆ ที่ไม่มีกรอบ)
-  function paintOutline(box, col) {
-    var dark = lum(col.bg) < 0.5;
-    var fill = dark ? '#ffffff' : '#141414';
-    var st = dark ? '#000000' : '#ffffff';
-    box.style.color = fill;
-    box.style.background = 'transparent';
-    box.style.boxShadow = 'none';
-    box.style.webkitTextStroke = '0.7px ' + st;
-    box.style.textShadow = '1px 1px 2px ' + st + ',-1px -1px 2px ' + st + ',1px -1px 2px ' + st + ',-1px 1px 2px ' + st + ',0 0 3px ' + st;
-    box.__round = false;
+  // เดาทรงช่องจากมุมทั้ง 4 ของกรอบที่ flood ได้: มุมเป็นสีพื้น = สี่เหลี่ยม, มุมไม่ใช่ = วงรี/ทรงมน
+  function cornersAreBg(ctx, W, H, f, bg) {
+    var L = f.x0 * W, T = f.y0 * H, R = f.x1 * W, B = f.y1 * H, ix = Math.max(2, (R - L) * 0.04), iy = Math.max(2, (B - T) * 0.04), n = 0;
+    [[L + ix, T + iy], [R - ix, T + iy], [L + ix, B - iy], [R - ix, B - iy]].forEach(function (p) {
+      try {
+        var d = ctx.getImageData(Math.round(Math.min(W - 1, Math.max(0, p[0]))), Math.round(Math.min(H - 1, Math.max(0, p[1]))), 1, 1).data;
+        if (Math.abs(d[0] - bg[0]) + Math.abs(d[1] - bg[1]) + Math.abs(d[2] - bg[2]) < 60) n++;
+      } catch (e) {}
+    });
+    return n >= 3;
   }
-  // เขียน "เฉพาะตัวอักษร" (พื้นใส เพราะ canvas ลบ+ระบายช่องให้แล้ว)
-  function paintText(box, col) {
-    var bg = hx(col.bg), fg = hx(col.fg);
-    if (Math.abs(lum(col.bg) - lum(col.fg)) < 0.35) fg = lum(col.bg) > 0.5 ? '#111111' : '#f5f5f5';
-    box.style.color = fg;
-    box.style.background = 'transparent';
-    box.style.boxShadow = 'none';
-    box.style.textShadow = '0 0 2px ' + bg + ',0 0 3px ' + bg;
-  }
-  // ลบข้อความเดิม + ระบายช่องใหม่ "ตามรูปทรงจริง" ลงบน canvas (ไม่มีทางเกินขอบ) คืนกรอบที่ครอบช่อง
-  function inpaintBubble(sctx, octx, W, H, frac, bg) {
-    try {
-      var L = Math.round(frac.x0 * W), T = Math.round(frac.y0 * H), R = Math.round(frac.x1 * W), B = Math.round(frac.y1 * H);
-      var w = R - L, h = B - T; if (w < 6 || h < 6) return null;
-      var mx = Math.round(w * 0.6 + h * 0.4), my = Math.round(h * 0.8 + w * 0.2);
-      var minX = Math.max(0, L - mx), minY = Math.max(0, T - my), maxX = Math.min(W - 1, R + mx), maxY = Math.min(H - 1, B + my);
-      var ww = maxX - minX + 1, hh = maxY - minY + 1; if (ww < 8 || hh < 8) return null;
-      var data = sctx.getImageData(minX, minY, ww, hh).data;
-      var step = Math.max(1, Math.round(Math.sqrt(ww * hh / 30000)));
-      var gw = Math.ceil(ww / step), gh = Math.ceil(hh / step);
-      var bgm = new Uint8Array(gw * gh), seen = new Uint8Array(gw * gh);
-      function isBg(gx, gy, t) { var px = gx * step, py = gy * step; if (px >= ww || py >= hh) return false; var i = (py * ww + px) * 4; return Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) < t; }
-      var qx = [], qy = [], head = 0, gx, gy;
-      for (gy = 0; gy < gh; gy++) { var py = minY + gy * step; if (py < T || py > B) continue; for (gx = 0; gx < gw; gx++) { var px = minX + gx * step; if (px < L || px > R) continue; if (isBg(gx, gy, 50)) { var id = gy * gw + gx; if (!seen[id]) { seen[id] = 1; bgm[id] = 1; qx.push(gx); qy.push(gy); } } } }
-      if (!qx.length) return null;
-      var fx0 = gw, fx1 = -1, fy0 = gh, fy1 = -1, nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-      while (head < qx.length) {
-        var cx = qx[head], cy = qy[head]; head++;
-        if (cx < fx0) fx0 = cx; if (cx > fx1) fx1 = cx; if (cy < fy0) fy0 = cy; if (cy > fy1) fy1 = cy;
-        for (var d = 0; d < 4; d++) { var nx = cx + nb[d][0], ny = cy + nb[d][1]; if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue; var nid = ny * gw + nx; if (seen[nid]) continue; seen[nid] = 1; if (isBg(nx, ny, 60)) { bgm[nid] = 1; qx.push(nx); qy.push(ny); } }
-      }
-      var leak = (fx0 === 0 && minX > 0) || (fy0 === 0 && minY > 0) || (fx1 === gw - 1 && maxX < W - 1) || (fy1 === gh - 1 && maxY < H - 1);
-      // กันกรณีสีช่อง≈สีพื้นรอบข้าง แล้วไหลท่วมเกือบทั้งภาพ (แม้หน้าต่างจะชนขอบภาพ) → ถือว่าไม่ใช่ช่อง
-      if (qx.length > 0.5 * gw * gh) leak = true;
-      var covers = (minX + fx0 * step) <= L + 2 * step && (minX + fx1 * step) >= R - 2 * step && (minY + fy0 * step) <= T + 2 * step && (minY + fy1 * step) >= B - 2 * step;
-      if (leak || !covers) return null;
-      // เติมเต็ม "ภายในช่อง" = ช่วงแนวนอน ∩ ช่วงแนวตั้งของพิกเซลพื้น (คลุมรูตัวอักษร ไม่ล้ำมุมออกนอกช่อง)
-      var rowMin = new Int32Array(gh).fill(gw), rowMax = new Int32Array(gh).fill(-1);
-      var colMin = new Int32Array(gw).fill(gh), colMax = new Int32Array(gw).fill(-1);
-      for (gy = fy0; gy <= fy1; gy++) for (gx = fx0; gx <= fx1; gx++) if (bgm[gy * gw + gx]) {
-        if (gx < rowMin[gy]) rowMin[gy] = gx; if (gx > rowMax[gy]) rowMax[gy] = gx;
-        if (gy < colMin[gx]) colMin[gx] = gy; if (gy > colMax[gx]) colMax[gx] = gy;
-      }
-      octx.fillStyle = 'rgb(' + bg[0] + ',' + bg[1] + ',' + bg[2] + ')';
-      for (gy = fy0; gy <= fy1; gy++) { if (rowMax[gy] < 0) continue; for (gx = rowMin[gy]; gx <= rowMax[gy]; gx++) if (gy >= colMin[gx] && gy <= colMax[gx]) octx.fillRect(minX + gx * step, minY + gy * step, step + 1, step + 1); }
-      return { x0: (minX + fx0 * step) / W, y0: (minY + fy0 * step) / H, x1: (minX + fx1 * step) / W, y1: (minY + fy1 * step) / H, th: frac.th };
-    } catch (e) { return null; }
-  }
-
-  // ระบายทึบตามรูปทรงของกรอบ (ใช้เมื่อ flood หาขอบช่องไม่ผ่าน แต่ยังดูเป็นช่อง)
-  function eraseShape(octx, frac, W, H, bg, shape) {
-    var x = frac.x0 * W, y = frac.y0 * H, w = (frac.x1 - frac.x0) * W, h = (frac.y1 - frac.y0) * H;
-    octx.fillStyle = 'rgb(' + bg[0] + ',' + bg[1] + ',' + bg[2] + ')';
-    if (shape === 'round' && octx.ellipse) {
-      octx.save(); octx.beginPath(); octx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); octx.fill(); octx.restore();
-    } else {
-      octx.fillRect(x, y, w, h);
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+  // วางกล่องใหม่ทับข้อความเดิม: พื้นทึบ + ขอบดำเสมอ (ไม่ลบ/ซ่อมภาพเดิม)
+  // 1) เจอช่องจริงจาก flood พื้น → คลุมช่องนั้น  2) เจอกรอบสี่เหลี่ยมมีเส้นขอบ → คลุมกรอบ  3) ไม่มีช่อง → กล่องใหม่คลุมข้อความ
+  function planBox(sctx, W, H, fr, col, ln) {
+    var tw = (fr.x1 - fr.x0) * W, th = (fr.y1 - fr.y0) * H, px = 3 / W, py = 3 / H, bb = null, fx;
+    if (sctx && col.uniform >= 0.4 && !ln.sfx) {
+      bb = bubbleBox(sctx, W, H, fr, col.bg);
+      if (bb && ((bb.x1 - bb.x0) * (bb.y1 - bb.y0) > 0.45 || (bb.x1 - bb.x0) * (bb.y1 - bb.y0) * W * H > tw * th * 30)) bb = null;   // กว้างเกิน = ไม่ใช่ช่อง
     }
+    if (bb) {
+      var rect = cornersAreBg(sctx, W, H, bb, col.bg);
+      return { fr: { x0: clamp01(bb.x0 - px), y0: clamp01(bb.y0 - py), x1: clamp01(bb.x1 + px), y1: clamp01(bb.y1 + py) }, shape: rect ? 'rect' : 'round', bg: col.bg, found: true };
+    }
+    if (sctx && !ln.sfx && typeof mtFindFrame === 'function') {
+      fx = mtFindFrame(sctx, W, H, Math.round(fr.x0 * W), Math.round(fr.y0 * H), Math.round(fr.x1 * W), Math.round(fr.y1 * H));
+      if (fx) return { fr: { x0: clamp01((fx.x0 - 2) / W), y0: clamp01((fx.y0 - 2) / H), x1: clamp01((fx.x1 + 2) / W), y1: clamp01((fx.y1 + 2) / H) }, shape: 'rect', bg: fx.bg, found: true };
+    }
+    var shape = (ln.shape === 'rect' || (ln.shape == null && tw / th > 3.2)) ? 'rect' : 'round';
+    var ex = shape === 'rect' ? 0.07 : 0.17, ey = shape === 'rect' ? 0.2 : 0.17;     // ทรงมนเผื่อมากกว่า เพื่อคลุมมุมกรอบข้อความ
+    var fw = (fr.x1 - fr.x0), fh = (fr.y1 - fr.y0);
+    return { fr: { x0: clamp01(fr.x0 - fw * ex - px), y0: clamp01(fr.y0 - fh * ey - py), x1: clamp01(fr.x1 + fw * ex + px), y1: clamp01(fr.y1 + fh * ey + py) }, shape: shape, bg: [255, 255, 255], found: false };
   }
-
-  function overlay(img, lines, canvas) {
+    function overlay(img, lines, canvas) {
     removeOverlay(img);
     var sctx = canvas ? canvas.getContext('2d') : null;
     var W = canvas ? canvas.width : img.naturalWidth, H = canvas ? canvas.height : img.naturalHeight;
@@ -319,9 +280,6 @@
     layer.className = 'mttx-layer';
     if (!visible) layer.style.display = 'none';
     wrap.appendChild(layer);
-    // canvas สำหรับลบ+ระบายช่องตามรูปทรงจริง (ความละเอียดเท่าภาพ, CSS ย่อ 100% ตามภาพ)
-    var out = null, octx = null;
-    if (sctx) { out = document.createElement('canvas'); out.width = W; out.height = H; out.className = 'mttx-cv'; layer.appendChild(out); octx = out.getContext('2d'); }
     var boxes = [], placed = [];
     var PUNCT = /^[\s.\u2026\u00b7\u30fb\u3002\u3001,!?\uff01\uff1f~\uff5e\-\u2014\u2013_*]+$/;
     lines.forEach(function (ln) {
@@ -331,22 +289,10 @@
       var fr = { x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, th: ln.th };
       var col = sctx ? sampleColors(sctx, W, H, fr) : null;
       if (!col) col = { bg: [245, 245, 245], fg: [17, 17, 17], uniform: 1 };
-      // เลือกวิธีอัตโนมัติ 3 แบบ
-      var painted = (octx && !ln.sfx) ? inpaintBubble(sctx, octx, W, H, fr, col.bg) : null;
-      var mode = painted ? 'canvas' : (col.uniform >= 0.5 ? 'box' : (ln.sfx ? 'outline' : 'box'));
-      var fresh = !painted && col.uniform < 0.5 && !ln.sfx;         // พื้นไม่เรียบ/ข้อความบนภาพ → วาดช่องใหม่สีขาวขอบดำทับ
-      if (fresh) col = { bg: [255, 255, 255], fg: [17, 17, 17], uniform: 1 };
-      var useFr;
-      if (painted) useFr = painted;                                 // 1) ลบตามรูปทรงช่องจริง
-      else if (mode === 'box') {                                    // 2) พื้นเรียบ → กล่องสีพื้นคลุม (เผื่อสูงให้ตัวอักษรอ่านง่าย)
-        var ex = (fr.x1 - fr.x0) * 0.07, ey = (fr.y1 - fr.y0) * 0.18;
-        useFr = { x0: Math.max(0, fr.x0 - ex), y0: Math.max(0, fr.y0 - ey), x1: Math.min(1, fr.x1 + ex), y1: Math.min(1, fr.y1 + ey) };
-      } else useFr = fr;                                            // 3) ลายยุ่ง → ตัวอักษรขอบหนา วางบนตำแหน่งเดิม
-      if (fresh) {                                                  // ช่องใหม่คลุมข้อความเดิมให้พ้น
-        var fx = (fr.x1 - fr.x0) * 0.08 + 0.01, fy = (fr.y1 - fr.y0) * 0.2 + 0.005;
-        useFr = { x0: Math.max(0, fr.x0 - fx), y0: Math.max(0, fr.y0 - fy), x1: Math.min(1, fr.x1 + fx), y1: Math.min(1, fr.y1 + fy) };
-      }
-      if (mode !== 'canvas') {                                      // กล่องที่ซ้อนทับกัน: ดันออกตามแกนที่ซ้อนน้อยกว่า
+      // วางกล่องใหม่ทับข้อความเดิมเสมอ (ขอบดำ) ไม่ว่าจะเป็นสี่เหลี่ยม วงรี หรือไม่มีช่องเดิมเลย
+      var pl = planBox(sctx, W, H, fr, col, ln), useFr = pl.fr;
+      col = { bg: pl.bg, fg: pl.bg[0] + pl.bg[1] + pl.bg[2] > 384 ? [17, 17, 17] : [245, 245, 245], uniform: 1 };
+      if (!pl.found) {                                              // ช่องสร้างใหม่ที่ซ้อนกัน: ดันออกตามแกนที่ซ้อนน้อยกว่า
         placed.forEach(function (q) {
           var iw = Math.min(useFr.x1, q.x1) - Math.max(useFr.x0, q.x0), ih = Math.min(useFr.y1, q.y1) - Math.max(useFr.y0, q.y0);
           if (iw <= 0 || ih <= 0 || iw * ih < 0.06 * Math.min((useFr.x1 - useFr.x0) * (useFr.y1 - useFr.y0), (q.x1 - q.x0) * (q.y1 - q.y0))) return;
@@ -366,10 +312,7 @@
       inner.className = 'mttx-in';
       inner.textContent = ln.th;
       box.appendChild(inner);
-      if (mode === 'canvas') { paintText(box, col); box.__round = (ln.shape === 'round'); }
-      else if (mode === 'box') paint(box, col, ln.shape || 'round');
-      else paintOutline(box, col);
-      box.__mode = mode;
+      paint(box, col, pl.shape);
       layer.appendChild(box);
       boxes.push({ el: box, round: box.__round });
     });
@@ -385,25 +328,43 @@
       entries.splice(i, 1);
     }
   }
-  // ฟอนต์อ่านง่าย เริ่ม ~19px ย่อเฉพาะถ้าล้นกรอบ · กล่องที่สร้างใหม่ย่อไม่ต่ำกว่า 15 และยืดกล่องลงถ้าจำเป็น
+  // ฟอนต์อ่านง่าย: ขนาดสบายตา/ขั้นต่ำคิดจากความกว้างภาพที่แสดง ย่อเฉพาะถ้าล้น แต่ไม่ต่ำกว่าขั้นต่ำ
+  // ถ้ายังล้นที่ขั้นต่ำ → "ขยายกล่อง" (กว้างก่อน แล้วสูง) ไม่ย่อตัวอักษรจนเล็ก
   function fitAll(en) {
     en.boxes.forEach(function (b) {
       var el = b.el, inner = el.firstChild;
       if (!inner) return;
-      if (el.__baseH) el.style.height = el.__baseH; else el.__baseH = el.style.height;
-      var bw = el.clientWidth, bh = el.clientHeight;
-      if (b.round) el.style.padding = Math.max(2, Math.round(bh * 0.12)) + 'px ' + Math.max(3, Math.round(bw * 0.12)) + 'px';
-      else el.style.padding = Math.max(1, Math.round(bh * 0.06)) + 'px ' + Math.max(2, Math.round(bw * 0.05)) + 'px';
-      var cs = getComputedStyle(el);
-      var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-      var padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      var availH = el.clientHeight - padY, availW = el.clientWidth - padX;
-      var min = (el.__mode === 'box') ? 15 : 12;        // กล่องที่สร้างใหม่ให้ตัวอักษรใหญ่พออ่าน
-      var size = 19;
+      if (!el.__base) el.__base = { l: el.style.left, t: el.style.top, w: el.style.width, h: el.style.height };
+      el.style.left = el.__base.l; el.style.top = el.__base.t; el.style.width = el.__base.w; el.style.height = el.__base.h;
+      var L = el.parentElement, lw = (L && L.offsetWidth) || 400, lh = (L && L.offsetHeight) || 600;
+      var pref = Math.max(15, Math.min(28, Math.round(lw * 0.042)));
+      var min = Math.max(13, Math.min(20, Math.round(lw * 0.034)), Math.round(pref * 0.9));   // ย่อได้ไม่เกิน ~10% ที่เหลือใช้ขยายกล่องแทน
+      function setPad(bw, bh) {
+        el.style.padding = b.round ? Math.max(2, Math.round(bh * 0.12)) + 'px ' + Math.max(3, Math.round(bw * 0.12)) + 'px'
+          : Math.max(1, Math.round(bh * 0.06)) + 'px ' + Math.max(2, Math.round(bw * 0.05)) + 'px';
+      }
+      function room() {
+        var cs = getComputedStyle(el);
+        var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        var padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+        return { padY: padY, avail: el.clientHeight - padY, w: el.clientWidth - padX };
+      }
+      function over() { var r = room(); return inner.offsetHeight > r.avail || inner.scrollWidth > r.w + 1; }
+      setPad(el.clientWidth, el.clientHeight);
+      var size = Math.round(Math.max(pref, Math.min(pref * 1.3, room().avail * 0.5)));
       el.style.fontSize = size + 'px';
-      while (size > min && (inner.offsetHeight > availH || inner.scrollWidth > availW + 1)) { size--; el.style.fontSize = size + 'px'; }
-      // กล่องสร้างใหม่: ถ้ายังล้นที่ฟอนต์ขั้นต่ำ ยืดกล่องลงให้พอดี (ตัวอักษรไม่เล็กลงอีก)
-      if (el.__mode === 'box' && inner.offsetHeight > availH) el.style.height = (inner.offsetHeight + padY + 4) + 'px';
+      while (size > min && over()) { size--; el.style.fontSize = size + 'px'; }
+      for (var g = 0; g < 18 && over(); g++) {
+        var r = room(), bw = el.offsetWidth, bh = el.offsetHeight, nw = bw, nh = bh;
+        if (inner.scrollWidth > r.w + 1) nw = Math.min(lw, bw * 1.18);
+        else if (bw < lw * 0.88 && bw / bh < 3) nw = Math.min(lw * 0.9, bw * 1.14);
+        else nh = Math.min(lh, Math.max(bh + 4, inner.offsetHeight + r.padY + 8));
+        if (nw === bw && nh === bh) break;
+        el.style.left = Math.max(0, Math.min(lw - nw, el.offsetLeft - (nw - bw) / 2)) + 'px';
+        el.style.top = Math.max(0, Math.min(lh - nh, el.offsetTop - (nh - bh) / 2)) + 'px';
+        el.style.width = nw + 'px'; el.style.height = nh + 'px';
+        setPad(nw, nh);
+      }
     });
   }
   var RO = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(function (list) {

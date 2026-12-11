@@ -338,7 +338,8 @@ async function render(p, lines, bmp) {
   cv.width = cw; cv.height = chh;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0, cw, chh);
-  const minSize = Math.max(9, cw * 0.016), lw = Math.max(1.6, cw * 0.0025);
+  // ตัวอักษรต่ำสุดที่ยังอ่านง่าย (คิดจากความกว้างภาพ) · เส้นขอบกล่องดำหนาพอเห็นชัดเมื่อภาพถูกย่อลงจอ
+  const minSize = Math.max(12, cw * 0.03), lw = Math.max(2.5, cw * 0.0045);
 
   // ---- รอบ 1: ดูสี/รูปทรงของทุกช่องก่อนระบาย (กันช่องติดกันอ่านสีที่เพิ่งระบายไป)
   let items = [];
@@ -350,8 +351,19 @@ async function render(p, lines, bmp) {
     if (PUNCT.test(th) && (!srcT || PUNCT.test(srcT))) { l.hit = null; continue; }
     const x = l.x0 * sc, y = l.y0 * sc, w = (l.x1 - l.x0) * sc, h = (l.y1 - l.y0) * sc;
     const col = sampleColors(ctx, x, y, w, h, cw, chh);
-    const bub = col.u >= 0.6 ? findBubble(ctx, x, y, w, h, col, cw, chh) : null;
-    items.push({ l, text: th, x, y, w, h, col, bub });
+    let bub = col.u >= 0.6 ? findBubble(ctx, x, y, w, h, col, cw, chh) : null;
+    let colUse = col;
+    if (!bub) {                                       // ตัวสำรอง: กรอบสี่เหลี่ยมที่มีเส้นขอบจริง
+      const fr = mtFindFrame(ctx, cw, chh, x, y, x + w, y + h);
+      if (fr) {
+        const rw = fr.x1 - fr.x0, rh = fr.y1 - fr.y0;
+        bub = { pts: [[fr.x0, fr.y0], [fr.x1, fr.y0], [fr.x1, fr.y1], [fr.x0, fr.y1]], strokes: [], oc: null, holes: [], lw: 0, rect: true,
+          bbox: { x: fr.x0, y: fr.y0, w: rw, h: rh }, cx: fr.x0 + rw / 2, cy: fr.y0 + rh / 2 };
+        const bgl = (fr.bg[0] * 0.299 + fr.bg[1] * 0.587 + fr.bg[2] * 0.114) / 255;
+        colUse = { bg: 'rgb(' + fr.bg.join(',') + ')', fg: bgl > 0.5 ? '#111111' : '#f5f5f5', u: 0.95 };
+      }
+    }
+    items.push({ l, text: th, x, y, w, h, col: colUse, bub });
   }
   items.sort((a, b) => a.y - b.y || a.x - b.x);
   // สองบรรทัดที่อยู่ในช่องเดียวกัน (รูปทรงซ้อนกันเกือบทั้งหมด) → รวมเป็นกล่องเดียว
@@ -371,39 +383,46 @@ async function render(p, lines, bmp) {
     const start = (ih) => Math.min(ih * 0.6 * o.scale, ih * 0.85, cw * 0.06 * o.scale);
     if (it.bub) {
       const ir = inscribed(it.bub), fit = fitText(ctx, text, ir.w * 0.94, ir.h * 0.94, start(ir.h), minSize, o);
-      if (fit.ok) { plans.push({ it, kind: 'mask', rect: it.bub.bbox, ir, fit }); continue; }
+      // ช่องเดิมแคบจนตัวอักษรต้องเล็กกว่าที่อ่านสบาย → วางกล่องใหม่ที่ใหญ่พอทับแทน (คลุมช่องเดิมมิด)
+      if (fit.ok && fit.size >= cw * 0.034) { plans.push({ it, kind: 'mask', rect: it.bub.bbox, ir, fit }); continue; }
     }
     // ช่องใหม่: พื้นขาว ขอบดำ (ถ้าช่องเดิมพื้นเรียบแต่หาขอบไม่เจอ ใช้สีพื้นเดิมของช่อง)
     const plain = col.u >= 0.6;
     const bgc = plain ? col.bg : '#ffffff', fgc = plain ? col.fg : '#111111';
     const kind = l.shape === 'rect' || (l.shape == null && it.w / it.h > 3.2) ? 'rect' : 'round';
     const f = kind === 'rect' ? 0.94 : 0.76;
+    const cf = kind === 'rect' ? 1.08 : 1.3;       // ทรงมนเผื่อมากกว่า เพื่อให้คลุมมุมกรอบข้อความเดิมด้วย
     const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
-    let bw = Math.max(it.w * 1.08 + 8, cw * 0.1), bh = Math.max(it.h * 1.08 + 8, cw * 0.035), fit = null;
-    for (let k = 0; k < 9; k++) {
+    let bw = Math.max(it.w * cf + 8, cw * 0.12), bh = Math.max(it.h * cf + 8, cw * 0.05), fit = null;
+    // 1) ขยายกล่อง (กว้างก่อน แล้วสูง) จนตัวอักษรขนาดอ่านง่ายใส่ได้ครบ 2) ไม่ถึงก็ยืดความสูงตามบรรทัดที่ต้องใช้
+    const pref = Math.max(minSize, cw * 0.042 * Math.min(1, o.scale));      // ขนาดที่อ่านสบาย: กล่องเล็กไปก็ขยายให้ถึง (แต่ไม่กินภาพเกิน ~30%)
+    for (let k = 0; k < 10; k++) {
       fit = fitText(ctx, text, bw * f * 0.94, bh * f * 0.94, start(bh * f), minSize, o);
-      if (fit.ok || bw * 1.12 > cw * 0.92 || bw * bh * 1.25 > 0.26 * cw * chh) break;
-      bw *= 1.12; bh *= 1.1;
+      if (fit.ok && fit.size >= pref) break;
+      if (bw * 1.12 > cw * 0.92 || bw * bh * 1.25 > 0.3 * cw * chh) break;
+      bw *= 1.12; bh *= 1.08;
+    }
+    for (let k = 0; k < 12 && !fit.ok && bh < chh * 0.7; k++) {
+      bh *= 1.15;
+      fit = fitText(ctx, text, bw * f * 0.94, bh * f * 0.94, start(bh * f), minSize, o);
     }
     bw = Math.min(bw, cw); bh = Math.min(bh, chh);
-    // ใหญ่เกินจนกินภาพ (หรือเป็นเสียงประกอบบนภาพ) → ไม่วาดช่อง ใช้ตัวอักษรขอบหนา
-    const tooBig = bw * bh > 0.26 * cw * chh || (!plain && l.sfx);
-    plans.push({ it, kind: tooBig ? 'plain' : 'new', shape: kind, rect: { x: Math.max(0, Math.min(cw - bw, cx - bw / 2)), y: Math.max(0, Math.min(chh - bh, cy - bh / 2)), w: bw, h: bh },
-      fit, f, bgc, fgc, orig: { w: it.w, h: it.h } });
+    plans.push({ it, kind: 'new', shape: kind, rect: { x: Math.max(0, Math.min(cw - bw, cx - bw / 2)), y: Math.max(0, Math.min(chh - bh, cy - bh / 2)), w: bw, h: bh },
+      fit, f, bgc: '#ffffff', fgc: '#111111', orig: { w: it.w, h: it.h } });
   }
 
   // ---- ช่องใหม่ที่ซ้อนกับช่องอื่น: ดันออกตามแกนที่ซ้อนน้อยกว่า แล้ววัดตัวอักษรใหม่
   for (const p of plans) {
     if (p.kind !== 'new') continue;
     for (const q of plans) {
-      if (q === p || q.kind === 'plain') continue;
+      if (q === p) continue;
       const t = interOf(p.rect, q.rect);
       if (!t || t.w * t.h < 0.06 * Math.min(p.rect.w * p.rect.h, q.rect.w * q.rect.h)) continue;
       const r = p.rect, s = q.rect, gap = 2;
       if (t.h <= t.w) {
         if (r.y + r.h / 2 >= s.y + s.h / 2) { const ny = s.y + s.h + gap; r.h -= ny - r.y; r.y = ny; } else r.h = s.y - gap - r.y;
       } else if (r.x + r.w / 2 >= s.x + s.w / 2) { const nx = s.x + s.w + gap; r.w -= nx - r.x; r.x = nx; } else r.w = s.x - gap - r.x;
-      if (r.w < 20 || r.h < 14 || r.w < p.orig.w * 0.4 || r.h < p.orig.h * 0.4) { p.kind = 'plain'; break; }
+      if (r.w < 20 || r.h < 14 || r.w < p.orig.w * 0.4 || r.h < p.orig.h * 0.4) break;   // เล็กเกินไป: ยอมให้ซ้อนกันบ้าง ดีกว่ากล่องเล็กจนอ่านไม่ออก
       p.fit = fitText(ctx, p.it.text, r.w * p.f * 0.94, r.h * p.f * 0.94, Math.min(r.h * p.f * 0.6, cw * 0.06), minSize, o);
     }
   }
@@ -415,12 +434,11 @@ async function render(p, lines, bmp) {
     if (p.kind === 'mask') {
       const b = it.bub;
       ctx.fillStyle = col.bg;
-      if (!b.rect) { ctx.beginPath(); b.pts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); ctx.fill(); }
+      // ระบายสีพื้นตามรูปทรงจริงของช่อง (รวมกรอบสี่เหลี่ยม) แล้วลากเส้นขอบ "ดำ" รอบรูปทรงนั้น (ไม่ใช้สีเส้นเดิมของภาพ)
+      ctx.beginPath(); b.pts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); ctx.fill();
       for (const hcell of b.holes) ctx.fillRect(hcell[0], hcell[1], hcell[2], hcell[2]);
-      if (b.oc) {
-        ctx.strokeStyle = b.oc; ctx.lineWidth = b.lw; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-        for (const run of b.strokes) { ctx.beginPath(); run.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.stroke(); }
-      }
+      ctx.strokeStyle = '#111'; ctx.lineWidth = lw; ctx.lineJoin = 'round';
+      ctx.stroke();
       ctx.restore();
       drawText(ctx, fit, p.ir.cx, p.ir.cy, col.fg, o, o.stroke ? col.bg : null);
     } else if (p.kind === 'new') {
