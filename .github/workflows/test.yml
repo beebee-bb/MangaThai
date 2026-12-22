@@ -1,0 +1,54 @@
+name: Test
+
+# ตรวจทุกครั้งที่แก้โค้ด (รวมโฟลเดอร์ docs/ ที่ workflow สร้าง APK ข้ามไป)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: ตรวจไวยากรณ์ JavaScript ทุกไฟล์
+        run: |
+          for f in docs/*.js extension/*.js shared/*.js tools/*.js tests/*.js; do
+            node --check "$f"
+          done
+
+      - name: ตรวจว่าไฟล์ใช้ร่วม (shared/) ตรงกับสำเนาใน docs/ และ extension/
+        run: node tools/sync-shared.js --check
+
+      - name: Unit tests
+        run: node tests/unit.js
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: ติดตั้ง Playwright + Chromium
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+      - name: เว็บแอป (เบราว์เซอร์จริง + AI จำลอง)
+        run: python tests/e2e_web.py
+      - name: ส่วนขยาย Chrome (โหลดจริง + AI จำลอง)
+        # ยังไม่เคยรันบน CI จริง: ถ้าเครื่อง CI โหลดส่วนขยายใน headless ไม่ได้ จะขึ้นเตือนแต่ไม่ทำให้ทั้งชุดแดง
+        continue-on-error: true
+        run: python tests/e2e_extension.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: tests/out/*.png
+          if-no-files-found: ignore
