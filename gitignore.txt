@@ -1,0 +1,20 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# ไฟล์ขยะจากการ build / เครื่องมือ
+javac.*.args
+*.class
+.DS_Store
+dist/
+node_modules/
+
+# กุญแจเซ็นแอปอื่นที่สร้างเพิ่มเอง (ตัวเดิม app/mangathai-release.jks ยังต้องอยู่จนกว่าจะย้ายไป Secrets)
+release.jks
+*.keystore
+
+# ผลลัพธ์ของเทสต์
+tests/out/
