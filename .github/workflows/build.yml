@@ -42,6 +42,10 @@ jobs:
             echo "ใช้กุญแจจาก secrets"
           fi
 
+      # เลขรุ่น = เลขรันของ workflow นี้ + 200 (workflow เก่าไปถึงรุ่น 97 แล้ว เลขต้องไม่ซ้ำและต้องสูงกว่า ไม่งั้นติดตั้งทับ/แจ้งอัปเดตไม่ได้)
+      - name: Set build number
+        run: echo "MT_BUILD_NO=$((GITHUB_RUN_NUMBER + 200))" >> "$GITHUB_ENV"
+
       - name: Build release APK
         env:
           MT_STORE_PASSWORD: ${{ secrets.MT_STORE_PASSWORD }}
@@ -61,8 +65,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" \
+          gh release create "build-$MT_BUILD_NO" \
             dist/MangaThai.apk dist/MangaThai-extension.zip \
-            --title "MangaThai รุ่น ${{ github.run_number }}" \
+            --title "MangaThai รุ่น $MT_BUILD_NO" \
             --notes "สร้างอัตโนมัติจาก commit ${GITHUB_SHA::7}" \
             --latest
