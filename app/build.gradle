@@ -3,7 +3,7 @@ plugins {
 }
 
 // เลขรุ่นมาจากลำดับการสร้างบน GitHub (build-1, build-2, ...) ใช้เช็กว่ามีเวอร์ชันใหม่ไหม
-def runNo = (System.getenv('GITHUB_RUN_NUMBER') ?: '0') as Integer
+def runNo = (System.getenv('MT_BUILD_NO') ?: System.getenv('GITHUB_RUN_NUMBER') ?: '0') as Integer
 def repo = System.getenv('GITHUB_REPOSITORY') ?: ''
 
 android {
